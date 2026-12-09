@@ -706,6 +706,72 @@
    overrides, so these are plain rules scoped to `.gt-stage`.
    ========================================================================== */
 
+/* A contained trailer stage with compact information and controls. */
+.player-page { padding: 1.25rem 0 2.5rem; }
+.player-container { width: min(100%, 1280px); margin-inline: auto; padding-inline: clamp(1rem, 3vw, 2.5rem); }
+.player-page-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: .75rem; }
+.player-now-playing { font-size: .65rem; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: var(--color-muted); }
+.player-stage { isolation: isolate; }
+.player-stage:focus-visible { outline-offset: 4px; }
+.player-stage:not(.gt-stage-fullscreen):not(.gt-mini-player) { border-radius: var(--radius-sheet); box-shadow: 0 16px 48px -28px #000c; }
+.player-loading-backdrop { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; filter: brightness(.6); }
+.player-control-row { display: flex; align-items: center; gap: .25rem; color: white; min-width: 0; }
+.player-control-button { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; min-width: 44px; min-height: 44px; border-radius: .5rem; color: white; transition: background-color var(--duration-fast); }
+.player-control-button:hover { background: #ffffff18; }
+.player-control-button[aria-pressed="true"] { background: var(--color-accent-soft); }
+.player-volume { display: flex; align-items: center; }
+.player-volume-slider { width: 72px; height: 44px; margin-right: .5rem; cursor: pointer; appearance: none; background: transparent; accent-color: white; }
+.player-volume-slider::-webkit-slider-runnable-track { height: 3px; border-radius: 99px; background: #ffffff66; }
+.player-volume-slider::-moz-range-track { height: 3px; border-radius: 99px; background: #ffffff66; }
+.player-volume-slider::-webkit-slider-thumb { appearance: none; width: 12px; height: 12px; margin-top: -4.5px; border-radius: 50%; background: white; }
+.player-volume-slider::-moz-range-thumb { width: 12px; height: 12px; border: 0; border-radius: 50%; background: white; }
+.player-time { margin-inline: .35rem; font-size: .75rem; color: #ffffffd9; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.player-mini-button { gap: .5rem; padding-inline: .6rem; }
+.player-mini-label { font-size: .75rem; }
+.player-placeholder { position: relative; overflow: hidden; border-radius: var(--radius-sheet); background: var(--color-surface); }
+.player-placeholder-copy { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; }
+.player-placeholder-copy > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; filter: brightness(.25); }
+.player-placeholder-copy > div { position: relative; padding: 1rem; }
+.player-placeholder-copy p { margin-bottom: 1rem; font-size: .9375rem; color: var(--color-ink); }
+.gt-mini-player .player-volume, .gt-mini-player .player-skip, .gt-mini-player .player-mini-label { display: none; }
+.gt-mini-player .gt-player-controls { padding: .5rem; padding-top: 2rem; }
+.gt-mini-player .player-time { font-size: .6875rem; }
+.player-information { margin-top: 1.5rem; }
+.player-information-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 1.25rem; margin-bottom: .85rem; }
+.player-information h1 { margin-top: .5rem; font-size: clamp(1.65rem, 2.7vw, 2.5rem); font-weight: 650; line-height: 1.15; letter-spacing: -.03em; overflow-wrap: anywhere; }
+.player-title-meta { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .65rem; margin-top: .65rem; font-size: .8125rem; color: #c1c1ca; }
+.player-title-meta > span + span::before { content: "·"; margin-right: .65rem; color: var(--color-muted); }
+.player-information-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem; }
+.player-information-actions .details-primary-action, .player-information-actions .details-secondary-action { min-height: 44px; }
+.player-synopsis { max-width: 105ch; color: var(--color-muted); font-size: .875rem; line-height: 1.65; }
+.player-shortcuts { margin-top: .5rem; max-width: 720px; color: var(--color-muted); }
+.player-shortcuts summary { display: inline-flex; align-items: center; gap: .5rem; min-height: 44px; list-style: none; font-size: .8125rem; cursor: pointer; }
+.player-shortcuts summary::-webkit-details-marker { display: none; }
+.player-shortcuts summary:hover { color: var(--color-ink); }
+.player-shortcuts-chevron { transition: transform var(--duration-base); }
+.player-shortcuts[open] .player-shortcuts-chevron { transform: rotate(180deg); }
+.player-shortcuts dl { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem 1.5rem; border: 1px solid var(--color-hairline-strong); border-radius: var(--radius-card); background: var(--color-surface); padding: 1rem; margin-block: .35rem 1rem; }
+.player-shortcuts dl > div { display: flex; align-items: baseline; justify-content: space-between; gap: .75rem; font-size: .75rem; }
+.player-shortcuts kbd { font: inherit; white-space: nowrap; color: var(--color-ink); }
+.player-shortcuts dd { text-align: right; }
+.player-recommendations { max-width: 1280px; margin: 1.5rem auto 0; border-top: 1px solid var(--color-hairline); padding-top: .5rem; }
+.player-error-page { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 65svh; padding-inline: 1rem; text-align: center; }
+
+@media (max-width: 639px) {
+  .player-page { padding-top: .75rem; }
+  .player-container { padding-inline: 1rem; }
+  .player-now-playing { display: none; }
+  .player-information { margin-top: 1.25rem; }
+  .player-information-heading { gap: 1rem; }
+  .player-information-actions { width: 100%; align-items: stretch; }
+  .player-information-actions > * { flex: 1 1 auto; }
+  .player-skip, .player-volume, .player-mini-label { display: none; }
+  .player-control-row { gap: 0; }
+  .player-mini-button { padding: 0; }
+  .player-shortcuts dl { grid-template-columns: 1fr; }
+  .player-recommendations { margin-top: 1rem; }
+}
+
 .gt-stage .video-js,
 .gt-stage .vjs-tech {
   position: absolute;
@@ -799,7 +865,7 @@
 .details-rating > span { font-size: .75rem; color: #b5b5bd; }
 .details-hero-copy { grid-column: 2; min-width: 0; }
 .details-synopsis { max-width: 58ch; color: #d6d6dc; font-size: .9375rem; line-height: 1.65; }
-.details-synopsis[data-expanded="false"] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.expandable-synopsis[data-expanded="false"] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .details-read-more { color: var(--color-ink); min-height: 32px; text-decoration: underline; text-underline-offset: 3px; font-size: .8125rem; }
 .details-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin-top: 1.5rem; }
 .details-primary-action, .details-secondary-action { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-height: 46px; border-radius: var(--radius-card); padding: .75rem 1.25rem; font-size: .8125rem; font-weight: 600; line-height: 1.4; transition: background var(--duration-base), border-color var(--duration-base), transform var(--duration-fast); }

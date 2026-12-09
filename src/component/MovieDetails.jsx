@@ -1,10 +1,11 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Link, useLocation, useParams, useNavigate } from "react-router-dom";
 import { ArrowLeft, ArrowDown, Star, Play, Plus, Check } from "lucide-react";
 import MediaRail from "./MediaRail";
 import HeroTrailer from "./HeroTrailer";
 import DetailsRail from "./DetailsRail";
 import WatchAvailability from "./WatchAvailability";
+import ExpandableSynopsis from "./ExpandableSynopsis";
 import { isPlayableType, titleOf, ratingOf } from "../lib/media";
 import { profileImage, posterImage, backdropImage, backdropUrl } from "../lib/images";
 import { useWatchlist } from "../lib/useWatchlist";
@@ -62,24 +63,7 @@ const MovieDetails = () => {
   const [providersLoading, setProvidersLoading] = useState(true);
   const [providersError, setProvidersError] = useState(false);
   const [providersRetryKey, setProvidersRetryKey] = useState(0);
-  const [synopsisExpanded, setSynopsisExpanded] = useState(false);
-  const synopsisRef = useRef(null);
-  const [canExpandSynopsis, setCanExpandSynopsis] = useState(false);
-
-  useEffect(() => {
-    const paragraph = synopsisRef.current;
-    if (!paragraph) return;
-    const measure = () => {
-      const lineHeight = parseFloat(getComputedStyle(paragraph).lineHeight);
-      setCanExpandSynopsis(paragraph.scrollHeight > lineHeight * 2 + 1);
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(paragraph);
-    return () => observer.disconnect();
-  }, [loading, media?.overview]);
-
-  useEffect(() => { setSynopsisExpanded(false); setWatchRegion(DEFAULT_WATCH_REGION); }, [id, type]);
+  useEffect(() => { setWatchRegion(DEFAULT_WATCH_REGION); }, [id, type]);
   /* The pathname boundary also resets the background player on title changes. */
   const heroKey = `${type}:${id}`;
   /*
@@ -442,8 +426,7 @@ const MovieDetails = () => {
               {rating && <p className="details-rating"><Star size={18} className="fill-gold text-gold" aria-hidden="true" /><strong>{rating}</strong><span> / 10 · TMDB</span></p>}
             </div>
             <div className="details-hero-copy">
-              <p ref={synopsisRef} id="details-synopsis" className="details-synopsis" data-expanded={synopsisExpanded}>{synopsis}</p>
-              {canExpandSynopsis && <button type="button" className="details-read-more" onClick={() => setSynopsisExpanded((value) => !value)} aria-expanded={synopsisExpanded} aria-controls="details-synopsis">{synopsisExpanded ? "Show less" : "Read more"}</button>}
+              <ExpandableSynopsis text={synopsis} className="details-synopsis" />
               <div className="details-actions">
                 {trailerKey ? <Link to={`/watch/${type}/${id}`} className="details-primary-action"><Play size={17} className="fill-current" aria-hidden="true" />Watch trailer</Link> : <span className="details-no-trailer">No trailer available</span>}
                 <button type="button" onClick={toggleWatchlist} aria-pressed={inWatchlist} aria-label={!isAuthenticated ? `Sign in to add ${title} to watch list` : inWatchlist ? `Remove ${title} from watch list` : `Add ${title} to watch list`} className="details-secondary-action">

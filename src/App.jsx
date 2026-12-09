@@ -82,7 +82,7 @@ const App = ({ onReady }) => {
         <PageFrame>
           <Navbar />
           {routes}
-          <Footer compact={location.pathname === "/" || location.pathname.startsWith("/details/")} />
+          <Footer compact={location.pathname === "/" || location.pathname.startsWith("/details/") || location.pathname.startsWith("/watch/")} />
         </PageFrame>
       )}
     </Provider>

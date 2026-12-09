@@ -53,6 +53,8 @@ Provider availability is grouped by streaming, free, ad-supported, rental, and p
 
 ### Trailer player
 
+The contained 16:9 player includes touch-friendly playback controls, a mini-player fallback, fullscreen, a two-line expandable synopsis, authenticated watch-list actions, and keyboard-shortcut help.
+
 ![Custom trailer player](docs/screenshots/player.jpg)
 
 ### Authentication

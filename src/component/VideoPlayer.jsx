@@ -26,24 +26,14 @@ import {
 } from "../redux/slices/videoSlice";
 import MediaRail from "./MediaRail";
 import { isPlayableType, titleOf } from "../lib/media";
+import { backdropUrl } from "../lib/images";
+import { useReducedMotion } from "../lib/useReducedMotion";
+import { allowsPlayerShortcut, formatTime } from "../lib/player";
+import PlayerInformation from "./PlayerInformation";
 import Seo from "./Seo";
 
 const CONTROLS_HIDE_DELAY = 3000;
 const SEEK_STEP = 10;
-
-function formatTime(seconds) {
-  if (!seconds || Number.isNaN(seconds)) return "0:00";
-  const total = Math.floor(seconds);
-  const hrs = Math.floor(total / 3600);
-  const mins = Math.floor((total % 3600) / 60);
-  const secs = total % 60;
-  if (hrs > 0) {
-    return `${hrs}:${mins.toString().padStart(2, "0")}:${secs
-      .toString()
-      .padStart(2, "0")}`;
-  }
-  return `${mins}:${secs.toString().padStart(2, "0")}`;
-}
 
 const VideoPlayer = () => {
   const videoRef = useRef(null);
@@ -68,8 +58,16 @@ const VideoPlayer = () => {
   const [isMiniPlayer, setIsMiniPlayer] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [volume, setVolume] = useState(1);
+  const lastAudibleVolumeRef = useRef(1);
+  const audioSyncTimerRef = useRef(null);
   const [buffered, setBuffered] = useState(0);
   const [scrubbing, setScrubbing] = useState(false);
+  const scrubbingRef = useRef(false);
+  const [playbackStarted, setPlaybackStarted] = useState(false);
+  const [waiting, setWaiting] = useState(false);
+  const [retryKey, setRetryKey] = useState(0);
+  const [nativePiPSupported, setNativePiPSupported] = useState(false);
+  const reduced = useReducedMotion();
 
   /*
     `isPlaying` is mirrored into a ref because the controls auto-hide timer is
@@ -87,11 +85,32 @@ const VideoPlayer = () => {
     if (hideControlsTimer.current) clearTimeout(hideControlsTimer.current);
     if (isPlayingRef.current) {
       hideControlsTimer.current = setTimeout(
-        () => setControlsVisible(false),
+        () => {
+          const shell = shellRef.current;
+          if (!scrubbingRef.current && !shell?.matches(":focus-visible") && !shell?.querySelector(":focus-visible")) setControlsVisible(false);
+        },
         CONTROLS_HIDE_DELAY
       );
     }
   }, []);
+
+  const syncAudioState = useCallback((player) => {
+    const nextVolume = player.volume();
+    if (nextVolume > 0) lastAudibleVolumeRef.current = nextVolume;
+    setVolume(nextVolume);
+    dispatch(setMuted(player.muted()));
+  }, [dispatch]);
+
+  const deferAudioSync = useCallback(() => {
+    clearTimeout(audioSyncTimerRef.current);
+    // YouTube commands cross an iframe boundary; its immediate getters still
+    // describe the previous state when the plugin emits volumechange.
+    audioSyncTimerRef.current = setTimeout(() => {
+      audioSyncTimerRef.current = null;
+      const player = playerRef.current;
+      if (player && !player.isDisposed()) syncAudioState(player);
+    }, 350);
+  }, [syncAudioState]);
 
   // ---- Data ---------------------------------------------------------------
 
@@ -107,6 +126,13 @@ const VideoPlayer = () => {
     const fetchData = async () => {
       setIsLoading(true);
       setError(null);
+      setTrailerUrl(null);
+      setPlaybackStarted(false);
+      setWaiting(false);
+      setBuffered(0);
+      dispatch(setCurrentTime(0));
+      dispatch(setDuration(0));
+      dispatch(setPlaying(false));
       try {
         const res = await fetch(
           `https://api.themoviedb.org/3/${type}/${id}?language=en-US&append_to_response=videos,recommendations`,
@@ -155,7 +181,7 @@ const VideoPlayer = () => {
 
     fetchData();
     return () => controller.abort();
-  }, [id, type]);
+  }, [id, type, retryKey, dispatch]);
 
   // ---- Player lifecycle ---------------------------------------------------
 
@@ -168,7 +194,7 @@ const VideoPlayer = () => {
     "player was disposed" errors. There is now exactly one owner and no timer.
   */
   useEffect(() => {
-    if (!trailerUrl || !videoRef.current) return;
+    if (isLoading || error || !trailerUrl || !videoRef.current) return;
 
     // Captured for the cleanup closure — videoRef.current may have changed
     // by the time cleanup runs.
@@ -182,7 +208,7 @@ const VideoPlayer = () => {
 
     const player = videojs(videoEl, {
       techOrder: ["youtube"],
-      autoplay: true,
+      autoplay: !reduced,
       muted: false,
       controls: false,
       // `fill` makes Video.js size itself to its container instead of its
@@ -196,7 +222,6 @@ const VideoPlayer = () => {
       youtube: {
         ytControls: 0,
         enablePrivacyEnhancedMode: true,
-        modestbranding: 1,
         playsinline: 1,
         rel: 0,
       },
@@ -206,13 +231,30 @@ const VideoPlayer = () => {
 
     const syncDuration = () => {
       const d = player.duration();
-      if (d && !Number.isNaN(d)) dispatch(setDuration(d));
+      if (Number.isFinite(d) && d > 0) dispatch(setDuration(d));
     };
 
+    let nativeVideo;
+    const enteredPiP = () => setIsPictureInPicture(true);
+    const leftPiP = () => setIsPictureInPicture(false);
     player.ready(() => {
+      if (player.isDisposed()) return;
       syncDuration();
       setVolume(player.volume());
+      dispatch(setMuted(player.muted()));
+      const frame = player.el()?.querySelector("iframe");
+      if (frame) {
+        frame.tabIndex = -1;
+        frame.title = `${titleOf(meta)} trailer`;
+      }
+      nativeVideo = player.el()?.querySelector("video");
+      setNativePiPSupported(Boolean(nativeVideo?.currentSrc && ((nativeVideo.requestPictureInPicture && document.pictureInPictureEnabled) || nativeVideo.webkitSupportsPresentationMode?.("picture-in-picture"))));
+      nativeVideo?.addEventListener("enterpictureinpicture", enteredPiP);
+      nativeVideo?.addEventListener("leavepictureinpicture", leftPiP);
     });
+    player.on("playing", () => { setPlaybackStarted(true); setWaiting(false); });
+    player.on("waiting", () => setWaiting(true));
+    player.on("canplay", () => setWaiting(false));
 
     /*
       With the YouTube tech, duration() returns 0 until playback actually
@@ -221,7 +263,7 @@ const VideoPlayer = () => {
     */
     const durationPoll = setInterval(() => {
       const d = player.duration();
-      if (d && !Number.isNaN(d)) {
+      if (Number.isFinite(d) && d > 0) {
         dispatch(setDuration(d));
         clearInterval(durationPoll);
       }
@@ -241,31 +283,45 @@ const VideoPlayer = () => {
       }
     });
     player.on("play", () => {
+      isPlayingRef.current = true;
       dispatch(setPlaying(true));
       showControlsTemporarily();
     });
     player.on("pause", () => {
+      isPlayingRef.current = false;
+      setWaiting(false);
       dispatch(setPlaying(false));
       setControlsVisible(true);
     });
+    player.on("ended", () => {
+      isPlayingRef.current = false;
+      dispatch(setPlaying(false));
+      setWaiting(false);
+      setControlsVisible(true);
+    });
     player.on("volumechange", () => {
-      dispatch(setMuted(player.muted()));
-      setVolume(player.volume());
+      if (audioSyncTimerRef.current === null) syncAudioState(player);
     });
     player.on("error", () => {
       console.error("Video player error", player.error());
-      setError("This trailer failed to play.");
+      setError("This trailer failed to play. You can retry or return to its details.");
+      setIsFullScreen(false);
       setIsLoading(false);
     });
 
     return () => {
       clearInterval(durationPoll);
+      clearTimeout(hideControlsTimer.current);
+      clearTimeout(audioSyncTimerRef.current);
+      audioSyncTimerRef.current = null;
+      nativeVideo?.removeEventListener("enterpictureinpicture", enteredPiP);
+      nativeVideo?.removeEventListener("leavepictureinpicture", leftPiP);
       playerRef.current = null;
       if (!player.isDisposed()) player.dispose();
       // Video.js replaces the element it's given; clear whatever remains.
       if (mount) mount.innerHTML = "";
     };
-  }, [trailerUrl, dispatch, showControlsTemporarily]);
+  }, [trailerUrl, dispatch, showControlsTemporarily, syncAudioState, isLoading, error, reduced, meta]);
 
   // ---- Fullscreen ---------------------------------------------------------
 
@@ -320,8 +376,10 @@ const VideoPlayer = () => {
         setIsFullScreen(true);
       }
     } catch (error) {
-      setIsFullScreen(false);
-      console.warn("Fullscreen request was rejected:", error);
+      // Some embedded browsers reject native fullscreen even on desktop.
+      // The same full-window presentation used on iPhone remains available.
+      setIsFullScreen(!isFullScreen || Boolean(document.fullscreenElement || document.webkitFullscreenElement));
+      console.warn("Native fullscreen unavailable; using full-window presentation:", error);
     }
   }, [isFullScreen]);
 
@@ -337,8 +395,13 @@ const VideoPlayer = () => {
   const toggleMute = useCallback(() => {
     const player = playerRef.current;
     if (!player) return;
-    player.muted(!player.muted());
-  }, []);
+    const nextMuted = !(isMuted || volume === 0);
+    const nextVolume = volume === 0 && !nextMuted ? lastAudibleVolumeRef.current : volume;
+    deferAudioSync();
+    if (nextVolume !== volume) { player.volume(nextVolume); setVolume(nextVolume); }
+    player.muted(nextMuted);
+    dispatch(setMuted(nextMuted));
+  }, [isMuted, volume, dispatch, deferAudioSync]);
 
   const seekBy = useCallback((delta) => {
     const player = playerRef.current;
@@ -353,10 +416,15 @@ const VideoPlayer = () => {
   const changeVolume = useCallback((value) => {
     const player = playerRef.current;
     if (!player) return;
+    deferAudioSync();
     player.volume(value);
-    if (value > 0 && player.muted()) player.muted(false);
+    if (value > 0) {
+      lastAudibleVolumeRef.current = value;
+      player.muted(false);
+      dispatch(setMuted(false));
+    }
     setVolume(value);
-  }, []);
+  }, [deferAudioSync, dispatch]);
 
   const handleSeek = (e) => {
     const time = parseFloat(e.target.value);
@@ -365,6 +433,8 @@ const VideoPlayer = () => {
   };
 
   const togglePiP = useCallback(async () => {
+    if (isMiniPlayer) { setIsMiniPlayer(false); return; }
+    if (isFullScreen) await toggleFullscreen();
     const video = playerRef.current?.el()?.querySelector("video");
     try {
       if (document.pictureInPictureElement) {
@@ -391,15 +461,18 @@ const VideoPlayer = () => {
     // native <video> for PiP. Keep the control useful with an in-app floating
     // player that works consistently on iPhone, Android and desktop.
     setIsMiniPlayer((current) => !current);
-  }, []);
+  }, [isFullScreen, isMiniPlayer, toggleFullscreen]);
 
   // Keyboard shortcuts, the standard set every video site implements.
   useEffect(() => {
     const onKeyDown = (e) => {
-      const tag = e.target.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || e.target.isContentEditable) {
+      if (e.key === "Escape" && !e.defaultPrevented && !e.target.closest?.('[role="dialog"]') && (isFullScreen || isMiniPlayer)) {
+        e.preventDefault();
+        if (isFullScreen) toggleFullscreen();
+        else setIsMiniPlayer(false);
         return;
       }
+      if (!allowsPlayerShortcut(e)) return;
       const handled = {
         " ": togglePlay,
         k: togglePlay,
@@ -438,6 +511,8 @@ const VideoPlayer = () => {
     changeVolume,
     volume,
     showControlsTemporarily,
+    isFullScreen,
+    isMiniPlayer,
   ]);
 
   useEffect(
@@ -447,20 +522,20 @@ const VideoPlayer = () => {
     []
   );
 
-  const handleBack = () => {
-    if (window.history.state?.idx > 0) navigate(-1);
-    else navigate("/");
-  };
+  const detailsTo = isPlayableType(type) ? `/details/${type}/${id}` : "/";
+  const handleBack = () => navigate(detailsTo);
 
-  const progressPercent = duration ? (currentTime / duration) * 100 : 0;
-  const bufferedPercent = duration ? (buffered / duration) * 100 : 0;
+  const progressPercent = duration ? Math.max(0, Math.min(100, (currentTime / duration) * 100)) : 0;
+  const bufferedPercent = duration ? Math.max(0, Math.min(100, (buffered / duration) * 100)) : 0;
   const title = meta ? titleOf(meta) : "";
+  const backdrop = backdropUrl(meta?.backdrop_path || meta?.poster_path, "w1280");
+  const pipLabel = nativePiPSupported ? (isPictureInPicture ? "Exit picture in picture" : "Picture in picture") : (isMiniPlayer ? "Return to player" : "Mini player");
 
   // ---- Render -------------------------------------------------------------
 
   if (!isLoading && (error || !trailerUrl)) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center bg-base px-4 text-center">
+      <main className="player-page player-error-page">
         <Seo
           title={title ? `Watch ${title}` : "Trailer unavailable"}
           description={
@@ -480,23 +555,18 @@ const VideoPlayer = () => {
         </p>
         <div className="mt-7 flex flex-wrap justify-center gap-3">
           <button
-            onClick={() => navigate(`/details/${type}/${id}`)}
-            className="rounded-full bg-ink px-6 py-2.5 text-sm font-semibold text-ink-invert transition hover:bg-white"
-          >
-            View details
-          </button>
-          <button
             onClick={handleBack}
-            className="rounded-full border border-hairline px-6 py-2.5 text-sm font-semibold text-ink transition hover:bg-surface-2"
+            className="details-primary-action"
           >
-            Go back
+            {isPlayableType(type) ? "View details" : "Go home"}
           </button>
+          {error && isPlayableType(type) && <button type="button" onClick={() => setRetryKey((value) => value + 1)} className="details-secondary-action">Try again</button>}
         </div>
-      </div>
+      </main>
     );
   }
 
-  const controlsShown = controlsVisible || !isPlaying;
+  const controlsShown = controlsVisible || !isPlaying || scrubbing || waiting;
 
   /*
     The player used to be a full-bleed 16:9 stage at up to 100svh with the
@@ -512,7 +582,7 @@ const VideoPlayer = () => {
       : "gt-stage relative aspect-video w-full overflow-clip rounded-sheet bg-black ring-1 ring-hairline";
 
   return (
-    <main className="px-4 py-6 md:px-10 md:py-8">
+    <main className="player-page">
       <Seo
         title={title ? `Watch ${title}` : "Watch trailer"}
         description={
@@ -523,23 +593,33 @@ const VideoPlayer = () => {
         path={`/watch/${type}/${id}`}
         noIndex
       />
-      <div className="mx-auto max-w-[1200px]">
+      <div className="player-container">
         {!isFullScreen && (
-          <div className="mb-5 flex items-center justify-between gap-4">
+          <div className="player-page-heading">
             <button
               onClick={handleBack}
-              className="inline-flex items-center gap-2 text-caption text-muted transition hover:text-ink"
+              className="details-back"
             >
-              <ArrowLeft size={15} aria-hidden="true" /> Back
+              <ArrowLeft size={16} aria-hidden="true" /> Back to details
             </button>
-            <p className="eyebrow-muted truncate">Now playing</p>
+            <p className="player-now-playing">Watching trailer</p>
           </div>
         )}
 
-        <div className={isMiniPlayer ? "aspect-video w-full" : ""}>
+        <div className={isMiniPlayer ? "player-placeholder aspect-video w-full" : ""}>
+          {isMiniPlayer && <div className="player-placeholder-copy">
+            {backdrop && <img src={backdrop} alt="" />}
+            <div><p>Playing in the mini player</p><button type="button" className="details-secondary-action" onClick={() => setIsMiniPlayer(false)}>Return to player</button></div>
+          </div>}
           <div
             ref={shellRef}
-            className={`${stageClass} ${controlsShown ? "" : "cursor-none"}`}
+            className={`${stageClass} player-stage ${controlsShown ? "" : "cursor-none"}`}
+            role="region"
+            aria-label={`${title || "Title"} trailer player`}
+            tabIndex={0}
+            data-controls-visible={controlsShown}
+            onFocusCapture={showControlsTemporarily}
+            onBlurCapture={showControlsTemporarily}
             onMouseMove={showControlsTemporarily}
             onTouchStart={showControlsTemporarily}
           >
@@ -550,8 +630,11 @@ const VideoPlayer = () => {
             <div ref={videoRef} data-vjs-player className="h-full w-full" />
           </div>
 
-          {isLoading && (
-            <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+          {!playbackStarted && backdrop && <img src={backdrop} alt="" className="player-loading-backdrop" />}
+
+          {(isLoading || waiting) && (
+            <div role="status" aria-label={isLoading ? "Loading trailer" : "Buffering trailer"} className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
+              <span className="sr-only">{isLoading ? "Loading trailer…" : "Buffering trailer…"}</span>
               <div className="h-10 w-10 animate-spin rounded-full border-2 border-white/20 border-t-accent" />
             </div>
           )}
@@ -565,7 +648,7 @@ const VideoPlayer = () => {
                         }`}
           >
             <span className="truncate text-caption font-medium text-white/90">
-              {title}
+              {title ? `${title} · Trailer` : "Loading trailer…"}
             </span>
           </div>
 
@@ -573,7 +656,7 @@ const VideoPlayer = () => {
           {!isPlaying && !isLoading && (
             <button
               onClick={togglePlay}
-              aria-label="Play"
+              aria-label="Play trailer"
               className="absolute left-1/2 top-1/2 z-20 flex h-16 w-16 -translate-x-1/2
                          -translate-y-1/2 items-center justify-center rounded-full
                          bg-accent text-white transition hover:scale-105 hover:bg-accent-hover"
@@ -589,11 +672,13 @@ const VideoPlayer = () => {
                         duration-300 md:px-4 ${
                           controlsShown ? "opacity-100" : "pointer-events-none opacity-0"
                         }`}
+            aria-label="Playback controls"
+            role="group"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Scrub bar. Visible track is thin, but the input's hit area is
                 the full 16px height so it's easy to grab. */}
-            <div className="group/scrub relative mb-1 h-4 w-full">
+            <div className="group/scrub relative mb-1 h-6 w-full">
               <div className="pointer-events-none absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 overflow-hidden rounded-full bg-white/25">
                 <div
                   className="absolute inset-y-0 left-0 bg-white/40"
@@ -608,7 +693,7 @@ const VideoPlayer = () => {
                 className={`pointer-events-none absolute top-1/2 h-3 w-3 -translate-x-1/2
                             -translate-y-1/2 rounded-full bg-accent transition-transform
                             duration-150 ${
-                              scrubbing ? "scale-125" : "scale-0 group-hover/scrub:scale-100"
+                              scrubbing ? "scale-125" : "scale-0 group-hover/scrub:scale-100 group-focus-within/scrub:scale-100"
                             }`}
                 style={{ left: `${progressPercent}%` }}
               />
@@ -616,12 +701,13 @@ const VideoPlayer = () => {
                 type="range"
                 min="0"
                 max={duration || 0}
-                value={currentTime}
+                disabled={!duration}
+                value={Math.min(currentTime, duration || 0)}
                 onChange={handleSeek}
-                onMouseDown={() => setScrubbing(true)}
-                onMouseUp={() => setScrubbing(false)}
-                onTouchStart={() => setScrubbing(true)}
-                onTouchEnd={() => setScrubbing(false)}
+                onPointerDown={(event) => { scrubbingRef.current = true; setScrubbing(true); event.currentTarget.setPointerCapture(event.pointerId); }}
+                onPointerUp={() => { scrubbingRef.current = false; setScrubbing(false); showControlsTemporarily(); }}
+                onPointerCancel={() => { scrubbingRef.current = false; setScrubbing(false); showControlsTemporarily(); }}
+                onLostPointerCapture={() => { scrubbingRef.current = false; setScrubbing(false); showControlsTemporarily(); }}
                 step="0.1"
                 aria-label="Seek"
                 aria-valuetext={`${formatTime(currentTime)} of ${formatTime(duration)}`}
@@ -634,11 +720,11 @@ const VideoPlayer = () => {
               />
             </div>
 
-            <div className="flex items-center gap-1 text-white md:gap-1.5">
+            <div className="player-control-row">
               <button
                 onClick={togglePlay}
                 aria-label={isPlaying ? "Pause" : "Play"}
-                className="flex h-9 w-9 items-center justify-center rounded-full transition hover:bg-white/10"
+                className="player-control-button"
               >
                 {isPlaying ? (
                   <Pause size={18} className="fill-current" aria-hidden="true" />
@@ -650,25 +736,25 @@ const VideoPlayer = () => {
               <button
                 onClick={() => seekBy(-SEEK_STEP)}
                 aria-label="Back 10 seconds"
-                className="hidden h-9 w-9 items-center justify-center rounded-full transition hover:bg-white/10 sm:flex"
+                className="player-control-button player-skip"
               >
                 <RotateCcw size={17} aria-hidden="true" />
               </button>
               <button
                 onClick={() => seekBy(SEEK_STEP)}
                 aria-label="Forward 10 seconds"
-                className="hidden h-9 w-9 items-center justify-center rounded-full transition hover:bg-white/10 sm:flex"
+                className="player-control-button player-skip"
               >
                 <RotateCw size={17} aria-hidden="true" />
               </button>
 
-              {/* Volume slider expands on hover — hidden on touch, where it
-                  isn't usable anyway. */}
-              <div className="group/vol hidden items-center sm:flex">
+              {/* A stable desktop volume cluster; phones use device volume. */}
+              <div className="player-volume">
                 <button
                   onClick={toggleMute}
-                  aria-label={isMuted ? "Unmute" : "Mute"}
-                  className="flex h-9 w-9 items-center justify-center rounded-full transition hover:bg-white/10"
+                  aria-label={isMuted || volume === 0 ? "Unmute" : "Mute"}
+                  aria-pressed={isMuted || volume === 0}
+                  className="player-control-button"
                 >
                   {isMuted || volume === 0 ? (
                     <VolumeX size={17} aria-hidden="true" />
@@ -686,17 +772,11 @@ const VideoPlayer = () => {
                   value={isMuted ? 0 : volume}
                   onChange={(e) => changeVolume(parseFloat(e.target.value))}
                   aria-label="Volume"
-                  className="h-1 w-0 cursor-pointer appearance-none rounded-full bg-white/30
-                             opacity-0 transition-all duration-200 group-hover/vol:w-20
-                             group-hover/vol:opacity-100 focus:w-20 focus:opacity-100
-                             [&::-webkit-slider-thumb]:h-3 [&::-webkit-slider-thumb]:w-3
-                             [&::-webkit-slider-thumb]:appearance-none
-                             [&::-webkit-slider-thumb]:rounded-full
-                             [&::-webkit-slider-thumb]:bg-white"
+                  className="player-volume-slider"
                 />
               </div>
 
-              <span className="ml-1 text-[12px] tabular-nums text-white/80">
+              <span className="player-time">
                 {formatTime(currentTime)}
                 <span className="text-white/40"> / </span>
                 {formatTime(duration)}
@@ -706,16 +786,16 @@ const VideoPlayer = () => {
 
               <button
                 onClick={togglePiP}
-                aria-label={isMiniPlayer || isPictureInPicture ? "Exit picture in picture" : "Picture in picture"}
+                aria-label={pipLabel}
                 aria-pressed={isMiniPlayer || isPictureInPicture}
-                className="flex h-9 w-9 items-center justify-center rounded-full transition hover:bg-white/10"
+                className="player-control-button player-mini-button"
               >
-                <PictureInPicture2 size={17} aria-hidden="true" />
+                <PictureInPicture2 size={18} aria-hidden="true" /><span className="player-mini-label">{pipLabel}</span>
               </button>
               <button
                 onClick={toggleFullscreen}
                 aria-label={isFullScreen ? "Exit fullscreen" : "Fullscreen"}
-                className="flex h-9 w-9 items-center justify-center rounded-full transition hover:bg-white/10"
+                className="player-control-button"
               >
                 {isFullScreen ? (
                   <Minimize size={17} aria-hidden="true" />
@@ -728,44 +808,10 @@ const VideoPlayer = () => {
         </div>
         </div>
 
-        {/* ---------- Below the player ---------- */}
-        {meta && (
-          <div className="mt-8">
-            <p className="eyebrow">
-              Goofy Tube {type === "tv" ? "Series" : "Original"}
-            </p>
-            <h1 className="mt-3 display-title text-h1 text-ink md:text-[2.75rem]">
-              {title}
-            </h1>
-            <p className="mt-4 max-w-prose text-body text-muted">
-              {meta.overview}
-            </p>
-            <button
-              onClick={() => navigate(`/details/${type}/${id}`)}
-              className="mt-6 rounded-full border border-hairline px-5 py-2 text-caption
-                         font-medium text-muted transition hover:border-hairline-strong hover:text-ink"
-            >
-              Full details
-            </button>
-
-            <p className="mt-6 text-[11px] text-faint">
-              Shortcuts: <kbd>space</kbd> play · <kbd>←</kbd>/<kbd>→</kbd> seek 10s ·{" "}
-              <kbd>↑</kbd>/<kbd>↓</kbd> volume · <kbd>f</kbd> fullscreen ·{" "}
-              <kbd>m</kbd> mute
-            </p>
-          </div>
-        )}
+        {meta && <PlayerInformation media={meta} type={type} id={id} />}
       </div>
 
-      {recommendations.length > 0 && !isFullScreen && (
-        <div className="mt-10">
-          <MediaRail
-            title="More like this"
-            items={recommendations}
-            fallbackType={type}
-          />
-        </div>
-      )}
+      {recommendations.length > 0 && !isFullScreen && <div className="player-recommendations"><MediaRail title="More like this" items={recommendations} fallbackType={type} /></div>}
     </main>
   );
 };
