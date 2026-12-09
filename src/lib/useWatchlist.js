@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useAuth } from "./useAuth";
+import { readUser, useAuth } from "./useAuth";
 
 const CHANGED = "watchlist:changed";
+export const WATCHLIST_FEEDBACK = "watchlist:feedback";
 
 function storageKey(email) {
   return email ? `watchlist:${encodeURIComponent(email.trim().toLowerCase())}` : null;
@@ -36,12 +37,14 @@ export function useWatchlist() {
     };
   }, [key]);
 
-  const toggle = useCallback((itemKey) => {
-    if (!key) return false;
+  const update = useCallback((itemKey, saved, title) => {
+    // A queued Undo must never write into the account that has signed out.
+    if (!key || storageKey(readUser()?.email) !== key) return false;
     const current = read(key);
-    const next = current.includes(itemKey)
-      ? current.filter((entry) => entry !== itemKey)
-      : [...current, itemKey];
+    const nextSaved = saved ?? !current.includes(itemKey);
+    const next = nextSaved
+      ? [...new Set([...current, itemKey])]
+      : current.filter((entry) => entry !== itemKey);
     try {
       localStorage.setItem(key, JSON.stringify(next));
     } catch {
@@ -49,8 +52,18 @@ export function useWatchlist() {
     }
     setWatchlist(next);
     window.dispatchEvent(new CustomEvent(CHANGED, { detail: { key } }));
+    if (title) {
+      window.dispatchEvent(new CustomEvent(WATCHLIST_FEEDBACK, {
+        detail: { email: user.email, itemKey, title, saved: nextSaved },
+      }));
+    }
     return true;
-  }, [key]);
+  }, [key, user]);
 
-  return { watchlist, toggle, user, isAuthenticated };
+  const toggle = useCallback((itemKey, options = {}) =>
+    update(itemKey, undefined, options.title), [update]);
+  const setSaved = useCallback((itemKey, saved) =>
+    update(itemKey, saved), [update]);
+
+  return { watchlist, toggle, setSaved, user, isAuthenticated };
 }

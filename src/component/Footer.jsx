@@ -3,7 +3,7 @@ import { ArrowUpRight, Clapperboard, Play, Sparkles } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../lib/useAuth";
 
-const Footer = () => {
+const Footer = ({ compact = false }) => {
   const { user } = useAuth();
   const links = [
     ["Home", "/"],
@@ -11,6 +11,16 @@ const Footer = () => {
     ["Series", "/browse/tv"],
     [user ? "My Watch List" : "Sign in", user ? "/profile" : "/signin"],
   ];
+
+  if (compact) return (
+    <footer className="mx-4 mt-10 border-t border-hairline py-7 md:mx-10 md:mt-14 md:py-9">
+      <div className="flex flex-col justify-between gap-6 sm:flex-row sm:items-center">
+        <div><Link to="/" aria-label="Goofy Tube home" className="text-[1rem] font-extrabold uppercase tracking-[.1em] text-ink">Goofy<span className="text-accent">Tube</span></Link><p className="mt-2 text-caption text-muted">Made for movie nights.</p></div>
+        <nav aria-label="Footer navigation" className="flex flex-wrap items-center gap-x-6 gap-y-3">{links.map(([label, to]) => <Link key={to} to={to} className="inline-flex min-h-11 items-center text-caption text-muted transition hover:text-ink">{label}</Link>)}</nav>
+      </div>
+      <div className="mt-5 flex flex-wrap justify-between gap-3 text-[11px] text-muted"><p>© {new Date().getFullYear()} Goofy Tube.</p><p>Movie and television data by <a href="https://www.themoviedb.org/" target="_blank" rel="noreferrer noopener" className="underline underline-offset-4 hover:text-ink">TMDB</a>.</p></div>
+    </footer>
+  );
 
   return (
     <footer className="relative mt-20 overflow-hidden border-t border-hairline bg-surface/55">

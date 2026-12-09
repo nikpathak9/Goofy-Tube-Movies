@@ -1,151 +1,29 @@
-import React, { useEffect, useState } from "react";
-import { useDispatch, useSelector } from "react-redux";
-import { setSelectedGenre } from "../redux/slices/movieSlice";
+import React from "react";
+import { Link } from "react-router-dom";
+import { ArrowUpRight, Film } from "lucide-react";
+import { genreArtwork } from "../lib/discovery";
+import { backdropImage } from "../lib/images";
 
-/**
- * Genre filter.
- *
- * The original flattened movie and TV genres into a single <select>, so
- * "Action", "Comedy", "Drama" and friends each appeared twice with nothing to
- * tell them apart, and picking one silently filtered only half the page.
- *
- * Now: a segmented media-type control, then a scrollable pill row scoped to
- * that type. Every option is unambiguous and the current filter is visible at
- * a glance rather than hidden inside a collapsed dropdown.
- */
-const GenreFilter = () => {
-  const dispatch = useDispatch();
-  const { selectedGenreId, selectedGenreType } = useSelector(
-    (state) => state.movies
-  );
-  const [genresByType, setGenresByType] = useState({ movie: [], tv: [] });
-  const [activeType, setActiveType] = useState(selectedGenreType || "movie");
-
-  useEffect(() => {
-    const controller = new AbortController();
-
-    const fetchGenres = async () => {
-      const options = {
-        signal: controller.signal,
-        headers: {
-          Authorization: `Bearer ${import.meta.env.VITE_TMDB_READ_TOKEN}`,
-          accept: "application/json",
-        },
-      };
-
-      try {
-        const [movieRes, tvRes] = await Promise.all([
-          fetch("https://api.themoviedb.org/3/genre/movie/list", options),
-          fetch("https://api.themoviedb.org/3/genre/tv/list", options),
-        ]);
-        const [movieData, tvData] = await Promise.all([
-          movieRes.json(),
-          tvRes.json(),
-        ]);
-        if (controller.signal.aborted) return;
-        setGenresByType({
-          movie: movieData.genres || [],
-          tv: tvData.genres || [],
-        });
-      } catch (err) {
-        // Non-fatal: the page still works unfiltered.
-        if (err.name !== "AbortError") {
-          console.error("Failed to fetch genres:", err);
-        }
-      }
-    };
-
-    fetchGenres();
-    return () => controller.abort();
-  }, []);
-
-  const handleTypeChange = (type) => {
-    setActiveType(type);
-    // Switching type clears the filter — a movie genre ID is meaningless
-    // against the TV endpoints.
-    dispatch(setSelectedGenre({ id: null, type: null }));
-  };
-
-  // Clicking the active genre again clears it, so the filter is escapable
-  // without hunting for the "All" pill.
-  const selectGenre = (id) => {
-    const alreadyActive =
-      selectedGenreType === activeType && String(selectedGenreId) === String(id);
-    dispatch(
-      alreadyActive
-        ? setSelectedGenre({ id: null, type: null })
-        : setSelectedGenre({ id, type: activeType })
-    );
-  };
-
-  const genres = genresByType[activeType] || [];
-  const activeId = selectedGenreType === activeType ? selectedGenreId : null;
-
-  const pill = (isActive) =>
-    `shrink-0 rounded-full px-4 py-1.5 text-caption font-medium transition
-     duration-150 border ${
-       isActive
-         ? "border-transparent bg-ink text-ink-invert"
-         : "border-hairline bg-surface text-muted hover:border-hairline-strong hover:text-ink"
-     }`;
-
-  return (
-    <div className="flex flex-col gap-4 px-4 py-6 md:px-10">
-      <div
-        className="inline-flex w-fit rounded-full border border-hairline bg-surface p-1"
-        role="group"
-        aria-label="Filter by media type"
-      >
-        {[
-          ["movie", "Movies"],
-          ["tv", "TV Shows"],
-        ].map(([type, label]) => (
-          <button
-            key={type}
-            type="button"
-            aria-pressed={activeType === type}
-            onClick={() => handleTypeChange(type)}
-            className={`rounded-full px-5 py-1.5 text-caption font-medium transition duration-150 ${
-              activeType === type
-                ? "bg-accent text-white"
-                : "text-muted hover:text-ink"
-            }`}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
-      <div
-        className="scrollbar-none flex gap-2 overflow-x-auto"
-        role="group"
-        aria-label="Filter by genre"
-      >
-        <button
-          type="button"
-          onClick={() => dispatch(setSelectedGenre({ id: null, type: null }))}
-          aria-pressed={activeId === null}
-          className={pill(activeId === null)}
-        >
-          All
-        </button>
-        {genres.map((genre) => {
-          const isActive = String(activeId) === String(genre.id);
-          return (
-            <button
-              key={genre.id}
-              type="button"
-              onClick={() => selectGenre(genre.id)}
-              aria-pressed={isActive}
-              className={pill(isActive)}
-            >
-              {genre.name}
-            </button>
-          );
-        })}
-      </div>
+/** Visual entry points into the existing genre-filtered Movies browser. */
+const GenreFilter = ({ items = [], loading = false }) => (
+  <section className="home-genres px-4 py-7 md:px-10 md:py-9" aria-labelledby="home-genres-heading">
+    <div className="mb-5 flex items-center justify-between gap-4">
+      <h2 id="home-genres-heading" className="home-section-heading">Explore by genre</h2>
+      <Link to="/browse/movie" className="home-section-link">All genres <ArrowUpRight size={15} aria-hidden="true" /></Link>
     </div>
-  );
-};
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+      {genreArtwork(items).map((genre) => {
+        const image = backdropImage(genre.image);
+        return (
+          <Link key={genre.id} to={`/browse/movie?genre=${genre.id}`} className="home-genre-tile group relative aspect-[4/3] overflow-hidden rounded-sheet border border-hairline bg-surface-2" aria-label={`Browse ${genre.name} movies`}>
+            {image ? <img src={image.src} srcSet={image.srcSet} sizes="(max-width: 639px) 45vw, (max-width: 1023px) 30vw, 240px" alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" /> : <div className={`flex h-full w-full items-center justify-center ${loading ? "skeleton" : "home-genre-fallback"}`}><Film size={32} className="text-white/20" aria-hidden="true" /></div>}
+            <span className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/90 via-black/10 to-transparent" aria-hidden="true" />
+            <span className="absolute inset-x-3 bottom-3 flex items-center justify-between gap-2 text-sm font-semibold text-white sm:text-[1rem]">{genre.name}<ArrowUpRight size={16} className="opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" aria-hidden="true" /></span>
+          </Link>
+        );
+      })}
+    </div>
+  </section>
+);
 
 export default GenreFilter;

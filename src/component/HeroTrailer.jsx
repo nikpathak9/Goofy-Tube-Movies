@@ -1,163 +1,47 @@
-import React, { useEffect, useRef, useState } from "react";
-import { Volume2, VolumeX, RotateCcw } from "lucide-react";
-import { previewEmbedUrl, play, pause, mute, unmute, restart } from "../lib/youtube";
+import React, { useEffect, useState } from "react";
+import { Volume2, VolumeX, RotateCcw, Pause, Play } from "lucide-react";
+import YouTubePreview from "./YouTubePreview";
 import { useReducedMotion } from "../lib/useReducedMotion";
 import { useInView } from "../lib/useInView";
 
-/** How long the backdrop holds before the trailer fades in over it. */
-const START_DELAY = 2200;
-/** If the embed hasn't loaded by now, stay on the backdrop. */
-const LOAD_TIMEOUT = 8000;
-
-/**
- * Details-page hero background: static backdrop that crossfades into a muted,
- * autoplaying trailer.
- *
- * The backdrop image is never removed — the video fades in *on top of it*.
- * That's what avoids the black frame you get when swapping sources: at every
- * moment of the transition there is a fully-painted image behind the video,
- * so a slow first frame shows the still rather than a flash of black.
- *
- * Playback pauses when the hero scrolls out of view or the tab is hidden,
- * and falls back to the backdrop whenever there's no trailer, the embed
- * fails, or the user prefers reduced motion.
- */
-const HeroTrailer = ({ backdropSrc, trailerKey, title, className = "" }) => {
+/** The shared player confirms playback before revealing video over the still. */
+export default function HeroTrailer({ backdropSrc, trailerKey, title, className = "" }) {
   const reduced = useReducedMotion();
-  const [containerRef, inView] = useInView({ once: false, threshold: 0.25 });
-
-  const [armed, setArmed] = useState(false); // delay elapsed; mount the iframe
-  const [ready, setReady] = useState(false); // iframe loaded; safe to fade in
-  const [failed, setFailed] = useState(false);
+  const [containerRef, inView] = useInView({ once: false, threshold: 0.25, rootMargin: "0px" });
+  const [armed, setArmed] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [paused, setPaused] = useState(false);
   const [muted, setMuted] = useState(true);
-  const [tabHidden, setTabHidden] = useState(false);
-  const iframeRef = useRef(null);
-
-  const canPlay = Boolean(trailerKey) && !reduced && !failed;
-
-  // Arm after the delay — but only once the hero is actually on screen, so a
-  // deep-linked page scrolled past the hero never loads the embed at all.
-  useEffect(() => {
-    if (!canPlay || armed || !inView) return;
-    const t = setTimeout(() => setArmed(true), START_DELAY);
-    return () => clearTimeout(t);
-  }, [canPlay, armed, inView]);
-
-  // Give up gracefully if the embed never loads.
-  useEffect(() => {
-    if (!armed || ready) return;
-    const t = setTimeout(() => setFailed((f) => (ready ? f : true)), LOAD_TIMEOUT);
-    return () => clearTimeout(t);
-  }, [armed, ready]);
+  const [replayKey, setReplayKey] = useState(0);
+  const [tabHidden, setTabHidden] = useState(() => document.hidden);
+  const permitted = Boolean(trailerKey && inView && !tabHidden && !reduced);
 
   useEffect(() => {
-    const onVisibility = () => setTabHidden(document.hidden);
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => document.removeEventListener("visibilitychange", onVisibility);
+    setArmed(false);
+    if (!permitted) return;
+    const timer = setTimeout(() => setArmed(true), 2200);
+    return () => clearTimeout(timer);
+  }, [permitted, trailerKey]);
+
+  useEffect(() => {
+    const sync = () => setTabHidden(document.hidden);
+    document.addEventListener("visibilitychange", sync);
+    window.addEventListener("pageshow", sync);
+    return () => { document.removeEventListener("visibilitychange", sync); window.removeEventListener("pageshow", sync); };
   }, []);
 
-  // Single place that decides whether the video should be running.
-  useEffect(() => {
-    if (!ready) return;
-    const el = iframeRef.current;
-    if (inView && !tabHidden) play(el);
-    else pause(el);
-  }, [ready, inView, tabHidden]);
-
-  const toggleMuted = () => {
-    const el = iframeRef.current;
-    if (muted) unmute(el);
-    else mute(el);
-    setMuted(!muted);
-  };
-
-  const replay = () => {
-    restart(iframeRef.current);
-    play(iframeRef.current);
-  };
-
-  const showVideo = armed && ready && !failed;
-
   return (
-    <div ref={containerRef} className={`absolute inset-0 overflow-clip ${className}`}>
-      {/* Backdrop — always present underneath the video. */}
-      {backdropSrc && (
-        <img
-          src={backdropSrc}
-          alt=""
-          className="absolute inset-0 h-full w-full object-cover object-center"
-          fetchPriority="high"
-        />
-      )}
-
-      {armed && trailerKey && (
-        <iframe
-          ref={iframeRef}
-          src={previewEmbedUrl(trailerKey)}
-          title={`${title} trailer`}
-          allow="autoplay; encrypted-media"
-          referrerPolicy="strict-origin-when-cross-origin"
-          onLoad={() => setReady(true)}
-          onError={() => setFailed(true)}
-          aria-hidden="true"
-          className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2
-                     -translate-y-1/2 border-0"
-          style={{
-            // Overscanned so YouTube's own letterboxing falls outside the
-            // hero and the video reads as a full-bleed background.
-            width: "177.78vh",
-            minWidth: "100%",
-            height: "56.25vw",
-            minHeight: "100%",
-            opacity: showVideo ? 1 : 0,
-            transition: reduced
-              ? "none"
-              : "opacity var(--duration-crossfade) var(--ease-out-soft)",
-          }}
-        />
-      )}
-
-      {/* Gradients sit above the video so hero text stays readable over any
-          frame. Unchanged from the static version. */}
-      <div
-        className="absolute inset-0 bg-gradient-to-t from-base via-base/75 to-base/25"
-        aria-hidden="true"
-      />
-      <div
-        className="absolute inset-0 bg-gradient-to-r from-base via-base/60 to-transparent"
-        aria-hidden="true"
-      />
-
-      {/* Controls appear only once the trailer is actually playing. */}
-      {showVideo && (
-        <div className="absolute bottom-5 right-4 z-20 flex items-center gap-2 md:right-10">
-          <button
-            onClick={replay}
-            aria-label="Replay trailer"
-            className="flex h-9 w-9 items-center justify-center rounded-full border
-                       border-hairline-strong bg-black/40 text-ink backdrop-blur-sm
-                       transition hover:bg-black/60"
-          >
-            <RotateCcw size={15} aria-hidden="true" />
-          </button>
-          <button
-            onClick={toggleMuted}
-            aria-label={muted ? "Unmute trailer" : "Mute trailer"}
-            aria-pressed={!muted}
-            className="flex h-9 w-9 items-center justify-center rounded-full border
-                       border-hairline-strong bg-black/40 text-ink backdrop-blur-sm
-                       transition hover:bg-black/60"
-          >
-            {muted ? (
-              <VolumeX size={15} aria-hidden="true" />
-            ) : (
-              <Volume2 size={15} aria-hidden="true" />
-            )}
-          </button>
-        </div>
-      )}
-    </div>
+    <>
+      <div ref={containerRef} className={`details-hero-media absolute inset-0 overflow-clip ${className}`}>
+      {backdropSrc && <img src={backdropSrc} alt="" className="absolute inset-0 h-full w-full object-cover object-center" fetchPriority="high" />}
+      <YouTubePreview trailerKey={trailerKey} title={title} active={permitted && armed} paused={paused} muted={muted} replayKey={replayKey} onReadyChange={setReady} className="details-trailer-frame" />
+      <div className="details-hero-scrim pointer-events-none absolute inset-0" aria-hidden="true" />
+      </div>
+      {ready && permitted && <div className="details-trailer-controls" role="group" aria-label="Background trailer controls">
+        <button type="button" className="details-rail-control" onClick={() => setPaused((value) => !value)} aria-label={paused ? "Resume background trailer" : "Pause background trailer"} aria-pressed={paused}>{paused ? <Play size={17} aria-hidden="true" /> : <Pause size={17} aria-hidden="true" />}</button>
+        <button type="button" className="details-rail-control" onClick={() => { setPaused(false); setReplayKey((value) => value + 1); }} aria-label="Replay background trailer"><RotateCcw size={17} aria-hidden="true" /></button>
+        <button type="button" className="details-rail-control" onClick={() => setMuted((value) => !value)} aria-label={muted ? "Unmute background trailer" : "Mute background trailer"} aria-pressed={!muted}>{muted ? <VolumeX size={17} aria-hidden="true" /> : <Volume2 size={17} aria-hidden="true" />}</button>
+      </div>}
+    </>
   );
-};
-
-export default HeroTrailer;
+}

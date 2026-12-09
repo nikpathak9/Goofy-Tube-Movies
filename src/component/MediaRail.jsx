@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ArrowRight, ChevronLeft, ChevronRight } from "lucide-react";
+import { Link } from "react-router-dom";
 import MediaCard from "./MediaCard";
 import Reveal from "./Reveal";
 
@@ -12,7 +13,7 @@ import Reveal from "./Reveal";
  *
  * Uses a ref rather than getElementById so multiple rails can't collide.
  */
-const MediaRail = ({ title, items, fallbackType, loading = false }) => {
+const MediaRail = ({ title, subtitle, items, fallbackType, loading = false, href, linkLabel = "View all", className = "" }) => {
   const trackRef = useRef(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
@@ -57,9 +58,10 @@ const MediaRail = ({ title, items, fallbackType, loading = false }) => {
       : "";
 
   return (
-    <section className="group/rail relative py-5">
-      <Reveal className="mb-3 flex items-baseline justify-between px-4 md:px-10">
-        <h2 className="text-h2 text-ink">{title}</h2>
+    <section className={`group/rail relative py-5 ${className}`}>
+      <Reveal className="mb-5 flex items-end justify-between gap-4 px-4 md:px-10">
+        <div className="min-w-0"><h2 className="home-section-heading">{title}</h2>{subtitle && <p className="mt-1.5 text-caption text-muted sm:text-body">{subtitle}</p>}</div>
+        {href && <Link to={href} className="home-section-link">{linkLabel}<ArrowRight size={15} className="shrink-0" aria-hidden="true" /></Link>}
       </Reveal>
 
       <div className="relative">
@@ -71,7 +73,7 @@ const MediaRail = ({ title, items, fallbackType, loading = false }) => {
             aria-label={`Scroll ${title} left`}
             className="absolute left-2 top-[38%] z-20 hidden h-11 w-11 -translate-y-1/2
                        items-center justify-center rounded-full border border-hairline
-                       bg-base/80 text-ink opacity-0 backdrop-blur-md transition
+                       bg-base/80 text-ink backdrop-blur-md transition
                        duration-200 hover:scale-105 hover:bg-surface-2
                        focus-visible:opacity-100 group-hover/rail:opacity-100
                        md:flex"
@@ -88,10 +90,8 @@ const MediaRail = ({ title, items, fallbackType, loading = false }) => {
         >
           {loading
             ? Array.from({ length: 8 }).map((_, i) => (
-                <div key={i} className="w-[38vw] shrink-0 sm:w-[22vw] lg:w-[180px]">
+                <div key={i} className="media-rail-item shrink-0">
                   <div className="skeleton aspect-[2/3] rounded-card" />
-                  <div className="skeleton mt-2.5 h-3.5 w-3/4 rounded" />
-                  <div className="skeleton mt-1.5 h-3 w-1/3 rounded" />
                 </div>
               ))
             : items.map((item, i) => (
@@ -101,7 +101,7 @@ const MediaRail = ({ title, items, fallbackType, loading = false }) => {
                   key={`${item.media_type ?? fallbackType}-${item.id}`}
                   data-media-slot
                   delay={Math.min(i, 8) * 45}
-                  className="media-rail-item w-[38vw] shrink-0 sm:w-[22vw] lg:w-[180px]"
+                  className="media-rail-item shrink-0"
                 >
                   <MediaCard
                     item={item}
@@ -118,7 +118,7 @@ const MediaRail = ({ title, items, fallbackType, loading = false }) => {
             aria-label={`Scroll ${title} right`}
             className="absolute right-2 top-[38%] z-20 hidden h-11 w-11 -translate-y-1/2
                        items-center justify-center rounded-full border border-hairline
-                       bg-base/80 text-ink opacity-0 backdrop-blur-md transition
+                       bg-base/80 text-ink backdrop-blur-md transition
                        duration-200 hover:scale-105 hover:bg-surface-2
                        focus-visible:opacity-100 group-hover/rail:opacity-100
                        md:flex"

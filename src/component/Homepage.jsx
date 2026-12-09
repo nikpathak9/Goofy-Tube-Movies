@@ -1,184 +1,77 @@
-import React, { useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
-import {
-  setPopular,
-  setTopRated,
-  setTVPopular,
-  setTVTopRated,
-  setLoading,
-  setError,
-} from "../redux/slices/movieSlice";
+import { setPopular, setTopRated, setTVPopular, setTVTopRated, setLoading, setError } from "../redux/slices/movieSlice";
 import HeroCarousel from "./HeroCarousel";
 import GenreFilter from "./GenreFilter";
 import MediaRail from "./MediaRail";
+import SeriesSpotlight from "./SeriesSpotlight";
 import Seo from "./Seo";
 import { absoluteSiteUrl } from "../lib/seo";
+import { discoveryItems, seriesSpotlight } from "../lib/discovery";
 
-const API_BASE_URL = "https://api.themoviedb.org/3";
+const FEEDS = [
+  ["movie/popular", "movie", setPopular],
+  ["movie/top_rated", "movie", setTopRated],
+  ["tv/popular", "tv", setTVPopular],
+  ["tv/top_rated", "tv", setTVTopRated],
+];
 
 const Homepage = () => {
   const dispatch = useDispatch();
-  const {
-    popular,
-    topRated,
-    tvPopular,
-    tvTopRated,
-    isLoading,
-    error,
-    selectedGenreId,
-    selectedGenreType,
-  } = useSelector((state) => state.movies);
+  const { popular, topRated, tvPopular, tvTopRated, isLoading, error } = useSelector((state) => state.movies);
+  const [requested, setRequested] = useState(false);
+  const [retryKey, setRetryKey] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
-
-    const fetchMovies = async () => {
-      dispatch(setLoading(true));
-      dispatch(setError(null));
-
-      const options = {
-        method: "GET",
-        signal: controller.signal,
-        headers: {
-          accept: "application/json",
-          Authorization: `Bearer ${import.meta.env.VITE_TMDB_READ_TOKEN}`,
-        },
-      };
-
-      // A genre filter only applies to the section it belongs to. Previously
-      // picking a TV genre left the movie rows showing unfiltered "popular"
-      // with no indication why.
-      const movieFilter =
-        selectedGenreId && selectedGenreType === "movie"
-          ? `&with_genres=${selectedGenreId}`
-          : null;
-      const tvFilter =
-        selectedGenreId && selectedGenreType === "tv"
-          ? `&with_genres=${selectedGenreId}`
-          : null;
-
-      const urls = [
-        movieFilter
-          ? `${API_BASE_URL}/discover/movie?language=en-US&page=1${movieFilter}`
-          : `${API_BASE_URL}/movie/popular?language=en-US&page=1`,
-        movieFilter
-          ? `${API_BASE_URL}/discover/movie?language=en-US&page=1&sort_by=vote_average.desc&vote_count.gte=200${movieFilter}`
-          : `${API_BASE_URL}/movie/top_rated?language=en-US&page=1`,
-        tvFilter
-          ? `${API_BASE_URL}/discover/tv?language=en-US&page=1${tvFilter}`
-          : `${API_BASE_URL}/tv/popular?language=en-US&page=1`,
-        tvFilter
-          ? `${API_BASE_URL}/discover/tv?language=en-US&page=1&sort_by=vote_average.desc&vote_count.gte=200${tvFilter}`
-          : `${API_BASE_URL}/tv/top_rated?language=en-US&page=1`,
-      ];
-
-      const setters = [setPopular, setTopRated, setTVPopular, setTVTopRated];
-
-      try {
-        const settled = await Promise.allSettled(
-          urls.map((url) => fetch(url, options).then((r) => r.json()))
-        );
-        if (controller.signal.aborted) return;
-
-        settled.forEach((result, i) => {
-          dispatch(
-            setters[i](
-              result.status === "fulfilled" ? result.value.results || [] : []
-            )
-          );
+    dispatch(setLoading(true));
+    dispatch(setError(null));
+    const load = async () => {
+      const settled = await Promise.allSettled(FEEDS.map(async ([endpoint, type]) => {
+        const response = await fetch(`https://api.themoviedb.org/3/${endpoint}?language=en-US&page=1`, {
+          signal: controller.signal,
+          headers: { accept: "application/json", Authorization: `Bearer ${import.meta.env.VITE_TMDB_READ_TOKEN}` },
         });
-
-        // Surface a message only when every request failed — a single flaky
-        // row shouldn't blank the page.
-        if (settled.every((r) => r.status === "rejected")) {
-          dispatch(setError("Couldn't reach the movie database."));
-        }
-      } catch (err) {
-        if (err.name !== "AbortError") {
-          dispatch(setError("Something went wrong while fetching data."));
-        }
-      } finally {
-        // The boot loader is owned solely by main.jsx — see hideBootLoader().
-        if (!controller.signal.aborted) dispatch(setLoading(false));
-      }
+        if (!response.ok) throw new Error(`TMDB responded ${response.status}`);
+        const data = await response.json();
+        return discoveryItems(data.results, type);
+      }));
+      if (controller.signal.aborted) return;
+      settled.forEach((result, index) => dispatch(FEEDS[index][2](result.status === "fulfilled" ? result.value : [])));
+      if (settled.every((result) => result.status === "rejected")) dispatch(setError("We couldn’t load titles right now. Please try again."));
+      dispatch(setLoading(false));
+      setRequested(true);
     };
-
-    fetchMovies();
+    load();
     return () => controller.abort();
-  }, [dispatch, selectedGenreId, selectedGenreType]);
+  }, [dispatch, retryKey]);
 
-  const filterLabel = selectedGenreId
-    ? selectedGenreType === "tv"
-      ? "TV Shows"
-      : "Movies"
-    : null;
+  const loading = !requested || isLoading;
+  const spotlight = seriesSpotlight([...tvPopular, ...tvTopRated]);
 
   return (
-    <main>
-      <Seo
-        description="Discover popular and top-rated movies and TV shows, watch trailers, and build your watch list on Goofy Tube."
-        jsonLd={{
-          "@context": "https://schema.org",
-          "@type": "WebSite",
-          name: "Goofy Tube",
-          url: absoluteSiteUrl("/"),
-          description:
-            "Discover popular and top-rated movies and TV shows, watch trailers, and build your watch list.",
-        }}
-      />
-      <HeroCarousel />
-
-      <GenreFilter />
+    <main className="home-page">
+      <Seo description="Discover popular and top-rated movies and TV shows, watch trailers, and build your watch list on Goofy Tube." jsonLd={{
+        "@context": "https://schema.org", "@type": "WebSite", name: "Goofy Tube", url: absoluteSiteUrl("/"),
+        description: "Discover popular and top-rated movies and TV shows, watch trailers, and build your watch list.",
+      }} />
+      <HeroCarousel items={popular} loading={loading} />
 
       {error ? (
-        <div className="px-4 py-20 text-center md:px-10">
-          <h2 className="text-h2 text-ink">Can&rsquo;t load titles</h2>
-          <p className="mt-2 text-body text-muted">{error}</p>
-          <button
-            onClick={() => window.location.reload()}
-            className="mt-6 rounded-full bg-ink px-6 py-2.5 text-sm font-semibold text-ink-invert transition hover:bg-white"
-          >
-            Retry
-          </button>
+        <div className="px-4 py-16 text-center md:px-10" role="alert">
+          <h1 className="text-h1 text-ink">A brief intermission</h1>
+          <p className="mt-3 text-body text-muted">{error}</p>
+          <button type="button" onClick={() => setRetryKey((key) => key + 1)} className="mt-6 min-h-11 rounded-lg bg-accent px-6 text-caption font-semibold text-white hover:bg-accent-hover">Try again</button>
         </div>
       ) : (
-        <div className="pb-8">
-          {/* When a genre filter is active, only the matching media type has
-              meaningfully filtered results, so the other pair is suppressed
-              rather than shown as unfiltered defaults. */}
-          {(!filterLabel || filterLabel === "Movies") && (
-            <>
-              <MediaRail
-                title="Popular Movies"
-                items={popular}
-                fallbackType="movie"
-                loading={isLoading}
-              />
-              <MediaRail
-                title="Top Rated Movies"
-                items={topRated}
-                fallbackType="movie"
-                loading={isLoading}
-              />
-            </>
-          )}
-          {(!filterLabel || filterLabel === "TV Shows") && (
-            <>
-              <MediaRail
-                title="Popular TV Shows"
-                items={tvPopular}
-                fallbackType="tv"
-                loading={isLoading}
-              />
-              <MediaRail
-                title="Top Rated TV Shows"
-                items={tvTopRated}
-                fallbackType="tv"
-                loading={isLoading}
-              />
-            </>
-          )}
-        </div>
+        <>
+          <MediaRail title="Popular right now" subtitle="Find your next movie night." items={popular} fallbackType="movie" loading={loading} href="/browse/movie" linkLabel="Browse movies" className="home-rail" />
+          <GenreFilter items={[...popular, ...topRated]} loading={loading} />
+          <SeriesSpotlight item={spotlight} loading={loading} />
+          <MediaRail title="Critically acclaimed" subtitle="Highly rated films, ready to discover." items={topRated} fallbackType="movie" loading={loading} href="/browse/movie?sort=vote_average.desc" linkLabel="Top-rated movies" className="home-rail" />
+          <MediaRail title="Series worth starting" subtitle="Your next episode is waiting." items={tvPopular} fallbackType="tv" loading={loading} href="/browse/tv" linkLabel="Browse series" className="home-rail" />
+          <MediaRail title="Top-rated series" items={tvTopRated} fallbackType="tv" loading={loading} href="/browse/tv?sort=vote_average.desc" linkLabel="Explore series" className="home-rail" />
+        </>
       )}
     </main>
   );

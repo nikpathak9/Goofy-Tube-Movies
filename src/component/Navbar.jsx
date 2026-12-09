@@ -1,393 +1,173 @@
-import React, { useState, useEffect, useRef } from "react";
-import { Link, NavLink, useLocation } from "react-router-dom";
-import {
-  Search,
-  LogIn,
-  Home,
-  Film,
-  Tv,
-  ArrowUpRight,
-  Command,
-} from "lucide-react";
-import SearchPalette from "./SearchPalette";
-import { useRetractableNav } from "../lib/useRetractableNav";
-import { useReducedMotion } from "../lib/useReducedMotion";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import { Search, LogIn, ArrowUpRight, Command } from "lucide-react";
+import { useNavScrolled } from "../lib/useNavScrolled";
+import { navigationSection } from "../lib/navigation";
 import { useAuth } from "../lib/useAuth";
 
 const NAV_LINKS = [
-  { to: "/", label: "Home", end: true, icon: Home },
-  { to: "/browse/movie", label: "Movies", end: false, icon: Film },
-  { to: "/browse/tv", label: "Series", end: false, icon: Tv },
+  { to: "/", label: "Home", section: "home" },
+  { to: "/browse/movie", label: "Movies", section: "movies" },
+  { to: "/browse/tv", label: "Series", section: "series" },
 ];
 
-const Navbar = () => {
+function Wordmark() {
+  return <>Goofy<span>Tube</span></>;
+}
+
+function Avatar({ user }) {
+  return user.profileImage
+    ? <img src={user.profileImage} alt="" width="40" height="40" />
+    : <span aria-hidden="true">{(user.name || "?").charAt(0).toUpperCase()}</span>;
+}
+
+export default function Navbar() {
   const { user } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [paletteOpen, setPaletteOpen] = useState(false);
-  // Peek = temporarily expanded while hovered/focused/tapped in compact mode.
-  const [peek, setPeek] = useState(false);
-  const peekCloseTimer = useRef(null);
-  const burgerRef = useRef(null);
-  const { collapsed, atTop } = useRetractableNav();
-  const reduced = useReducedMotion();
+  const scrolled = useNavScrolled();
   const location = useLocation();
+  const navigate = useNavigate();
+  const section = navigationSection(location.pathname);
+  const burgerRef = useRef(null);
+  const dialogRef = useRef(null);
+  const closeRef = useRef(null);
+  const menuDestinationRef = useRef(null);
+  const isMac = navigator.platform?.includes("Mac");
+
+  const openSearch = useCallback(() => {
+    menuDestinationRef.current = "search";
+    setMobileOpen(false);
+    if (location.pathname === "/search") document.getElementById("title-search")?.focus();
+    else navigate("/search", { state: { focusSearch: true } });
+  }, [location.pathname, navigate]);
+
+  const followMenuLink = () => {
+    menuDestinationRef.current = "navigate";
+    setMobileOpen(false);
+  };
+
+  useEffect(() => { setMobileOpen(false); }, [location.pathname]);
 
   useEffect(() => {
-    setMobileOpen(false);
-    setPeek(false);
-    clearTimeout(peekCloseTimer.current);
-  }, [location.pathname]);
+    const desktop = window.matchMedia("(min-width: 768px)");
+    const onChange = () => { if (desktop.matches) setMobileOpen(false); };
+    desktop.addEventListener("change", onChange);
+    return () => desktop.removeEventListener("change", onChange);
+  }, []);
 
-  useEffect(() => () => clearTimeout(peekCloseTimer.current), []);
-
-  /* While the sheet is open: Escape closes it, and the page behind it stops
-     scrolling so the menu doesn't drift away from its button. */
   useEffect(() => {
     if (!mobileOpen) return;
-    const onKey = (e) => {
-      if (e.key === "Escape") setMobileOpen(false);
-    };
-    // Captured now: the ref is read in cleanup, by which point React may have
-    // reassigned it.
+    menuDestinationRef.current = null;
+    const dialog = dialogRef.current;
     const opener = burgerRef.current;
-    const prevOverflow = document.body.style.overflow;
+    const previousOverflow = document.body.style.overflow;
+    // Keep background content out of both pointer and keyboard navigation.
+    const background = [...dialog.parentElement.children]
+      .filter((element) => element !== dialog)
+      .map((element) => ({ element, inert: element.inert }));
+    background.forEach(({ element }) => { element.inert = true; });
     document.body.style.overflow = "hidden";
+    closeRef.current?.focus({ preventScroll: true });
+
+    const onKey = (event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setMobileOpen(false);
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const controls = [...dialog.querySelectorAll('a[href], button:not([disabled]), [tabindex="0"]')]
+        .filter((element) => element.getClientRects().length > 0);
+      const first = controls[0];
+      const last = controls[controls.length - 1];
+      if (!controls.length) { event.preventDefault(); dialog.focus(); return; }
+      if (!dialog.contains(document.activeElement) || (event.shiftKey && document.activeElement === first)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
     window.addEventListener("keydown", onKey);
     return () => {
-      document.body.style.overflow = prevOverflow;
+      document.body.style.overflow = previousOverflow;
+      background.forEach(({ element, inert }) => { element.inert = inert; });
       window.removeEventListener("keydown", onKey);
-      // Send focus back to the control that opened the menu, rather than
-      // dropping it at the top of the document.
-      opener?.focus();
+      if (menuDestinationRef.current === "search") document.getElementById("title-search")?.focus();
+      else if (!menuDestinationRef.current && opener?.isConnected) opener.focus({ preventScroll: true });
     };
   }, [mobileOpen]);
 
-  // Returning to the top ends any peek, so the bar settles into its full
-  // form rather than staying stuck in "temporarily expanded".
   useEffect(() => {
-    if (atTop) setPeek(false);
-  }, [atTop]);
-
-  // ⌘K / Ctrl+K / "/" open search, the convention users already know.
-  useEffect(() => {
-    const onKeyDown = (e) => {
-      const tag = e.target.tagName;
-      const typing =
-        tag === "INPUT" || tag === "TEXTAREA" || e.target.isContentEditable;
-      if ((e.key === "k" && (e.metaKey || e.ctrlKey)) || (e.key === "/" && !typing)) {
-        e.preventDefault();
-        setPaletteOpen(true);
+    const onKeyDown = (event) => {
+      const target = event.target;
+      const typing = target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable;
+      if ((event.key.toLowerCase() === "k" && (event.metaKey || event.ctrlKey)) || (event.key === "/" && !typing)) {
+        event.preventDefault();
+        openSearch();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [openSearch]);
 
-  /* Compact = scrolled-down AND not currently being peeked at. Keeping these
-     separate means releasing a hover returns the bar to whatever the scroll
-     position implies, instead of latching open. */
-  const compact = collapsed && !peek;
-
-  const linkClass = ({ isActive }) =>
-    `rounded-full px-4 py-1.5 text-caption font-medium transition duration-150 ${
-      isActive ? "bg-white/8 text-ink" : "text-muted hover:text-ink"
-    }`;
+  const current = (link) => section === link.section
+    ? location.pathname === link.to ? "page" : "location"
+    : undefined;
+  const signInFrom = { from: `${location.pathname}${location.search}${location.hash}` };
 
   return (
     <>
-      {/*
-        The bar is sticky and its height never changes, so collapsing is a
-        pure transform/width transition — the page below never reflows and
-        CLS stays at zero.
-
-        `compact` is the visual state; a peek (hover/focus/tap) overrides the
-        collapse without touching the scroll state, so letting go returns it
-        to whatever scrolling decided.
-      */}
-      <div className="sticky top-0 z-50 px-3 pt-3 md:px-6 md:pt-4">
-        <header
-          onMouseEnter={() => {
-            clearTimeout(peekCloseTimer.current);
-            setPeek(true);
-          }}
-          onMouseLeave={() => {
-            clearTimeout(peekCloseTimer.current);
-            peekCloseTimer.current = setTimeout(() => setPeek(false), 160);
-          }}
-          onFocusCapture={() => setPeek(true)}
-          onBlurCapture={(e) => {
-            if (!e.currentTarget.contains(e.relatedTarget)) setPeek(false);
-          }}
-          onClick={() => compact && setPeek(true)}
-          data-compact={compact}
-          className={`mx-auto flex h-14 items-center gap-3 rounded-full border
-                      border-hairline bg-surface/80 px-3 backdrop-blur-xl md:px-5
-                      ${compact ? "max-w-[560px] shadow-[0_8px_30px_-8px_rgba(0,0,0,0.7)]" : "max-w-[1600px]"}`}
-          style={{
-            transition: reduced
-              ? "none"
-              : `max-width 650ms var(--ease-emphasis),
-                 box-shadow 500ms var(--ease-out-soft)`,
-          }}
-        >
-          <Link
-            to="/"
-            className="shrink-0 text-[0.9rem] font-extrabold uppercase tracking-[0.14em] text-ink"
-            aria-label="Goofy Tube home"
-          >
-            Goofy<span className="text-accent">Tube</span>
-          </Link>
-
-          {/* Centre nav — desktop only */}
-          {/*
-            Links collapse to zero width rather than unmounting, so keyboard
-            focus order is preserved and there's no remount cost. They're
-            aria-hidden and untabbable while hidden.
-          */}
-          <nav
-            className="mx-auto hidden items-center gap-1 overflow-hidden md:flex"
-            aria-hidden={compact}
-            style={{
-              maxWidth: compact ? 0 : 400,
-              opacity: compact ? 0 : 1,
-              transition: reduced
-                ? "none"
-                : `max-width 600ms var(--ease-emphasis),
-                   opacity 420ms var(--ease-out-soft)`,
-            }}
-          >
-            {NAV_LINKS.map((link) => (
-              <NavLink
-                key={link.to}
-                to={link.to}
-                end={link.end}
-                tabIndex={compact ? -1 : 0}
-                className={linkClass}
-              >
-                {link.label}
-              </NavLink>
-            ))}
+      <div className="site-nav-shell">
+        <header className="site-nav" data-scrolled={scrolled}>
+          <Link to="/" className="site-wordmark" aria-label="Goofy Tube home"><Wordmark /></Link>
+          <nav className="site-nav-links" aria-label="Primary">
+            {NAV_LINKS.map((link) => <Link key={link.to} to={link.to} className="site-nav-link" aria-current={current(link)}>{link.label}</Link>)}
           </nav>
-
-          <div className="ml-auto flex items-center gap-2 md:ml-0">
-            <button
-              onClick={() => setPaletteOpen(true)}
-              className="inline-flex items-center gap-2 rounded-full bg-accent px-4 py-2
-                         text-caption font-semibold text-white transition duration-200
-                         hover:bg-accent-hover"
-            >
-              <Search size={15} aria-hidden="true" />
-              <span className="hidden sm:inline">Browse</span>
+          <div className="site-nav-actions">
+            <button type="button" onClick={openSearch} aria-label="Search movies and series" aria-keyshortcuts="Meta+K Control+K /" className="site-nav-search" data-active={location.pathname.startsWith("/search")}>
+              <Search size={18} aria-hidden="true" />
+              <span className="site-search-label"><span>Search</span><span className="site-search-detail"> movies &amp; series</span></span>
+              <kbd aria-hidden="true">{isMac ? <Command size={11} /> : "Ctrl+"}K</kbd>
             </button>
-
             {user ? (
-              <Link
-                to="/profile"
-                aria-label={`Open ${user.name || "your"} profile`}
-                className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full border border-hairline bg-accent text-caption font-semibold text-white transition duration-300 hover:border-hairline-strong focus-visible:ring-2 focus-visible:ring-accent"
-              >
-                {user.profileImage ? (
-                  <img src={user.profileImage} alt="" className="h-full w-full object-cover" />
-                ) : (
-                  <span aria-hidden="true">{(user.name || "?").charAt(0).toUpperCase()}</span>
-                )}
-              </Link>
+              <Link to="/profile" className="site-nav-avatar site-nav-account" aria-label={`Open ${user.name || "your"} profile`} aria-current={location.pathname === "/profile" ? "page" : undefined}><Avatar user={user} /></Link>
             ) : (
-              <Link
-                to="/signin"
-                className="hidden items-center gap-1.5 rounded-full border border-hairline
-                           px-4 py-2 text-caption font-medium text-muted transition
-                           hover:border-hairline-strong hover:text-ink sm:flex"
-              >
-                <LogIn size={15} aria-hidden="true" />
-                Sign In
-              </Link>
+              <Link to="/signin" state={signInFrom} className="site-nav-signin site-nav-account"><LogIn size={16} aria-hidden="true" />Sign in</Link>
             )}
-
-            {/*
-              Bordered pill so it matches the Browse / Sign In / avatar
-              controls beside it, instead of floating as a bare glyph. Turns
-              accent-tinted while open, which is the same "active" language
-              the nav links use.
-            */}
-            <button
-              ref={burgerRef}
-              onClick={() => setMobileOpen((v) => !v)}
-              aria-label={mobileOpen ? "Close menu" : "Open menu"}
-              aria-expanded={mobileOpen}
-              aria-controls="mobile-menu"
-              className={`flex h-9 w-9 items-center justify-center rounded-full border
-                          transition duration-200 md:hidden ${
-                            mobileOpen
-                              ? "border-accent/50 bg-accent-soft text-accent-hover"
-                              : "border-hairline bg-surface/60 text-muted hover:border-hairline-strong hover:text-ink"
-                          }`}
-            >
-              <span className="gt-burger" data-open={mobileOpen} aria-hidden="true">
-                <span />
-                <span />
-                <span />
-              </span>
+            <button type="button" ref={burgerRef} onClick={() => setMobileOpen(true)} className="site-nav-menu-button" aria-label="Open menu" aria-expanded={mobileOpen} aria-controls="mobile-menu">
+              <span className="gt-burger" data-open={mobileOpen} aria-hidden="true"><span /><span /><span /></span>
             </button>
           </div>
         </header>
-
       </div>
 
-      {/*
-        Full-screen menu overlay.
-
-        Rendered OUTSIDE the sticky wrapper so it isn't confined by that
-        element's stacking context, and `fixed inset-0` keeps it entirely out
-        of flow — the page underneath cannot be pushed or reflowed.
-
-        The previous dropdown panel read as a generic menu widget. Oversized
-        uppercase links mirror the hero's display treatment, which is the most
-        distinctive thing about the site.
-      */}
-      {mobileOpen && (
-        <div
-          className="gt-menu-overlay fixed inset-0 z-[60] flex flex-col bg-base/97
-                     backdrop-blur-2xl md:hidden"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Menu"
-        >
-          {/* Decorative bloom for depth behind the type. */}
-          <div className="gt-menu-glow pointer-events-none absolute inset-0" aria-hidden="true" />
-
-          {/* Header row mirrors the nav bar so the close control sits exactly
-              where the burger was — no visual jump. */}
-          <div className="relative flex h-14 shrink-0 items-center justify-between px-6 pt-3">
-            <span className="text-[0.9rem] font-extrabold uppercase tracking-[0.14em] text-ink">
-              Goofy<span className="text-accent">Tube</span>
-            </span>
-            <button
-              onClick={() => setMobileOpen(false)}
-              aria-label="Close menu"
-              className="flex h-9 w-9 items-center justify-center rounded-full border
-                         border-accent/50 bg-accent-soft text-accent-hover transition
-                         hover:bg-accent/25"
-            >
-              <span className="gt-burger" data-open="true" aria-hidden="true">
-                <span />
-                <span />
-                <span />
-              </span>
-            </button>
-          </div>
-
-          {/* --- Oversized links --- */}
-          <nav className="relative flex-1 overflow-y-auto px-6 pt-8" aria-label="Mobile">
-            {NAV_LINKS.map((link, i) => (
-              <div key={link.to}>
-                <NavLink
-                  to={link.to}
-                  end={link.end}
-                  style={{ "--item-delay": `${90 + i * 70}ms` }}
-                  className={({ isActive }) =>
-                    `gt-menu-item group flex items-baseline gap-4 py-4 transition-colors
-                     duration-200 ${isActive ? "text-accent" : "text-ink hover:text-accent-hover"}`
-                  }
-                >
-                  {({ isActive }) => (
-                    <>
-                      <span
-                        className={`w-6 shrink-0 text-[11px] font-semibold tabular-nums tracking-widest
-                                    ${isActive ? "text-accent" : "text-faint"}`}
-                        aria-hidden="true"
-                      >
-                        0{i + 1}
-                      </span>
-                      <span className="display-title flex-1 text-[2.6rem] leading-none">
-                        {link.label}
-                      </span>
-                      <ArrowUpRight
-                        size={22}
-                        aria-hidden="true"
-                        className={`shrink-0 transition-transform duration-200
-                                    group-hover:translate-x-1 group-hover:-translate-y-1
-                                    ${isActive ? "text-accent" : "text-faint"}`}
-                      />
-                    </>
-                  )}
-                </NavLink>
-                <div
-                  className="gt-menu-rule h-px bg-hairline"
-                  style={{ "--item-delay": `${90 + i * 70}ms` }}
-                  aria-hidden="true"
-                />
-              </div>
-            ))}
-
-            {/* Search gets a row of its own — it was only reachable from the
-                bar, which the overlay covers. */}
-            <button
-              onClick={() => {
-                setMobileOpen(false);
-                setPaletteOpen(true);
-              }}
-              style={{ "--item-delay": `${90 + NAV_LINKS.length * 70}ms` }}
-              className="gt-menu-item group mt-6 flex w-full items-center gap-3 rounded-2xl
-                         border border-hairline bg-white/[0.04] px-4 py-3.5 text-left
-                         transition duration-200 hover:border-hairline-strong hover:bg-white/[0.07]"
-            >
-              <Search size={17} className="shrink-0 text-muted" aria-hidden="true" />
-              <span className="flex-1 text-sm text-muted">Search titles…</span>
-              <kbd className="flex items-center gap-0.5 rounded border border-hairline px-1.5 py-0.5 text-[10px] text-faint">
-                <Command size={9} aria-hidden="true" />K
-              </kbd>
-            </button>
-          </nav>
-
-          {/* --- Account --- */}
-          <div
-            className="relative shrink-0 px-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-4"
-            style={{ "--item-delay": `${90 + (NAV_LINKS.length + 1) * 70}ms` }}
-          >
-            {user ? (
-              <Link
-                to="/profile"
-                className="gt-menu-item flex items-center gap-3 rounded-2xl border
-                           border-hairline bg-white/[0.04] p-3 transition hover:bg-white/[0.08]"
-                style={{ "--item-delay": `${90 + (NAV_LINKS.length + 1) * 70}ms` }}
-              >
-                <span className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full bg-accent text-sm font-semibold text-white">
-                  {user.profileImage ? (
-                    <img src={user.profileImage} alt="" className="h-full w-full object-cover" />
-                  ) : (
-                    (user.name || "?").charAt(0).toUpperCase()
-                  )}
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-semibold text-ink">
-                    {user.name || "Profile"}
-                  </span>
-                  <span className="block text-[11px] text-faint">
-                    Profile &amp; watch list
-                  </span>
-                </span>
-                <ArrowUpRight size={18} className="shrink-0 text-faint" aria-hidden="true" />
-              </Link>
-            ) : (
-              <Link
-                to="/signin"
-                className="gt-menu-item flex items-center justify-center gap-2 rounded-full
-                           bg-accent py-3.5 text-sm font-semibold text-white transition
-                           duration-200 hover:bg-accent-hover"
-                style={{ "--item-delay": `${90 + (NAV_LINKS.length + 1) * 70}ms` }}
-              >
-                <LogIn size={16} aria-hidden="true" />
-                Sign In
-              </Link>
-            )}
-          </div>
+      {mobileOpen && <div id="mobile-menu" ref={dialogRef} tabIndex={-1} className="gt-menu-overlay site-mobile-menu" role="dialog" aria-modal="true" aria-label="Navigation menu">
+        <div className="gt-menu-glow pointer-events-none absolute inset-0" aria-hidden="true" />
+        <div className="site-menu-header">
+          <Link to="/" onClick={followMenuLink} className="site-wordmark" aria-label="Goofy Tube home"><Wordmark /></Link>
+          <button type="button" ref={closeRef} onClick={() => setMobileOpen(false)} aria-label="Close menu" className="site-menu-close">
+            <span className="gt-burger" data-open="true" aria-hidden="true"><span /><span /><span /></span>
+          </button>
         </div>
-      )}
-
-      <SearchPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
+        <nav className="site-menu-navigation" aria-label="Mobile">
+          {NAV_LINKS.map((link, index) => <div key={link.to}>
+            <Link to={link.to} onClick={followMenuLink} aria-current={current(link)} className="gt-menu-item site-menu-link" style={{ "--item-delay": `${60 + index * 50}ms` }}>
+              <span className="site-menu-index" aria-hidden="true">0{index + 1}</span><span className="site-menu-label">{link.label}</span><ArrowUpRight size={21} aria-hidden="true" />
+            </Link>
+            <div className="gt-menu-rule h-px bg-hairline" style={{ "--item-delay": `${60 + index * 50}ms` }} aria-hidden="true" />
+          </div>)}
+          <button type="button" onClick={openSearch} className="gt-menu-item site-menu-search" style={{ "--item-delay": "210ms" }} aria-label="Search movies and series">
+            <Search size={18} aria-hidden="true" /><span>Search titles…</span>
+          </button>
+        </nav>
+        <div className="site-menu-account">
+          {user ? <Link to="/profile" onClick={followMenuLink} className="gt-menu-item site-menu-profile" style={{ "--item-delay": "260ms" }}>
+            <span className="site-nav-avatar"><Avatar user={user} /></span><span className="min-w-0 flex-1"><span className="block truncate font-semibold">{user.name || "Your profile"}</span><span className="block text-xs text-muted">Profile &amp; watch list</span></span><ArrowUpRight size={18} aria-hidden="true" />
+          </Link> : <Link to="/signin" state={signInFrom} onClick={followMenuLink} className="gt-menu-item site-menu-signin" style={{ "--item-delay": "260ms" }}><LogIn size={18} aria-hidden="true" />Sign in</Link>}
+        </div>
+      </div>}
     </>
   );
-};
-
-export default Navbar;
+}

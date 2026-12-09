@@ -1,35 +1,21 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
-import { useLocation, useParams, useNavigate } from "react-router-dom";
-import { ArrowLeft, ChevronLeft, ChevronRight, Star, Play, Plus, Check, ExternalLink } from "lucide-react";
+import React, { useEffect, useRef, useState } from "react";
+import { Link, useLocation, useParams, useNavigate } from "react-router-dom";
+import { ArrowLeft, ArrowDown, Star, Play, Plus, Check } from "lucide-react";
 import MediaRail from "./MediaRail";
 import HeroTrailer from "./HeroTrailer";
-import Reveal from "./Reveal";
+import DetailsRail from "./DetailsRail";
+import WatchAvailability from "./WatchAvailability";
 import { isPlayableType, titleOf, ratingOf } from "../lib/media";
-import { profileImage, backdropUrl } from "../lib/images";
+import { profileImage, posterImage, backdropImage, backdropUrl } from "../lib/images";
 import { useWatchlist } from "../lib/useWatchlist";
 import Seo from "./Seo";
 import { absoluteSiteUrl, seoDescription } from "../lib/seo";
+import { discoveryItems } from "../lib/discovery";
 
 const CACHE_TTL = 3600 * 1000; // 1 hour
 const MAX_MEDIA_CACHE_ENTRIES = 12;
 const DEFAULT_WATCH_REGION = "IN";
 const mediaCache = new Map();
-
-const PROVIDER_GROUPS = [
-  ["flatrate", "Stream"],
-  ["free", "Watch free"],
-  ["ads", "Free with ads"],
-  ["rent", "Rent"],
-  ["buy", "Buy"],
-];
-
-function regionName(region) {
-  try {
-    return new Intl.DisplayNames([navigator.language], { type: "region" }).of(region) || region;
-  } catch {
-    return region;
-  }
-}
 
 /** Reads a cached payload, tolerating corrupt or evicted entries. */
 function readCache(key) {
@@ -59,15 +45,13 @@ const MovieDetails = () => {
       navigate("/signin", { state: { from: `${location.pathname}${location.search}` } });
       return;
     }
-    toggleWatchlistKey(watchKey);
+    toggleWatchlistKey(watchKey, { title: titleOf(media) });
   };
 
   const [media, setMedia] = useState(null);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
-  // The key (not a full URL) — HeroTrailer builds its own embed URL from it,
-  // and the append_to_response payload already contains it, so the hero costs
-  // no extra request.
+  // Reuse the trailer key from the detail payload; no extra lookup is needed.
   const [trailerKey, setTrailerKey] = useState(null);
   const [cast, setCast] = useState([]);
   const [directors, setDirectors] = useState([]);
@@ -78,37 +62,26 @@ const MovieDetails = () => {
   const [providersLoading, setProvidersLoading] = useState(true);
   const [providersError, setProvidersError] = useState(false);
   const [providersRetryKey, setProvidersRetryKey] = useState(0);
-  const galleryRef = useRef(null);
-  const [galleryEdges, setGalleryEdges] = useState({ start: true, end: false });
-
-  const updateGalleryEdges = useCallback(() => {
-    const el = galleryRef.current;
-    if (!el) return;
-    setGalleryEdges({
-      start: el.scrollLeft <= 8,
-      end: el.scrollLeft + el.clientWidth >= el.scrollWidth - 8,
-    });
-  }, []);
+  const [synopsisExpanded, setSynopsisExpanded] = useState(false);
+  const synopsisRef = useRef(null);
+  const [canExpandSynopsis, setCanExpandSynopsis] = useState(false);
 
   useEffect(() => {
-    const el = galleryRef.current;
-    if (!el || !images.length) return;
-    updateGalleryEdges();
-    el.addEventListener("scroll", updateGalleryEdges, { passive: true });
-    const observer = new ResizeObserver(updateGalleryEdges);
-    observer.observe(el);
-    return () => {
-      el.removeEventListener("scroll", updateGalleryEdges);
-      observer.disconnect();
+    const paragraph = synopsisRef.current;
+    if (!paragraph) return;
+    const measure = () => {
+      const lineHeight = parseFloat(getComputedStyle(paragraph).lineHeight);
+      setCanExpandSynopsis(paragraph.scrollHeight > lineHeight * 2 + 1);
     };
-  }, [images, updateGalleryEdges]);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(paragraph);
+    return () => observer.disconnect();
+  }, [loading, media?.overview]);
 
-  const scrollGallery = (direction) => {
-    const el = galleryRef.current;
-    if (!el) return;
-    el.scrollBy({ left: direction * Math.max(300, el.clientWidth * 0.8), behavior: "smooth" });
-  };
-
+  useEffect(() => { setSynopsisExpanded(false); setWatchRegion(DEFAULT_WATCH_REGION); }, [id, type]);
+  /* The pathname boundary also resets the background player on title changes. */
+  const heroKey = `${type}:${id}`;
   /*
     Guard against an invalid :type in the URL (e.g. /details/person/123).
     `loading` must be cleared here too — the fetch effect below bails out for
@@ -208,14 +181,7 @@ const MovieDetails = () => {
 
     const applyProviders = (results) => {
       const nextProviders = results || {};
-      const regions = Object.keys(nextProviders);
       setWatchProviders(nextProviders);
-      setWatchRegion((current) => {
-        if (nextProviders[current]) return current;
-        if (nextProviders[DEFAULT_WATCH_REGION]) return DEFAULT_WATCH_REGION;
-        if (nextProviders.US) return "US";
-        return regions[0] || DEFAULT_WATCH_REGION;
-      });
     };
 
     const fetchProviders = async () => {
@@ -331,7 +297,8 @@ const MovieDetails = () => {
 
   const title = titleOf(media);
   const rating = ratingOf(media);
-  const backdrop = backdropUrl(media.backdrop_path || media.poster_path);
+  const backdrop = backdropUrl(media.backdrop_path || media.poster_path, "w1280");
+  const poster = posterImage(media.poster_path);
   const seoImage = backdropUrl(
     media.backdrop_path || media.poster_path,
     "w1280"
@@ -400,7 +367,7 @@ const MovieDetails = () => {
     ],
   };
 
-  // Bullet-separated meta row: 2026 • 2h 08m • Sci-Fi Thriller • 16+
+  // Do not infer an age certification from TMDB’s adult-content flag.
   const metaParts = [
     year || null,
     type === "movie"
@@ -410,11 +377,11 @@ const MovieDetails = () => {
       : media.number_of_seasons
         ? `${media.number_of_seasons} season${media.number_of_seasons === 1 ? "" : "s"}`
         : null,
-    media.genres?.slice(0, 2).map((g) => g.name).join(" ") || null,
-    media.adult ? "18+" : type === "tv" ? "TV" : "PG",
+    ...(media.genres?.slice(0, 2).map((g) => g.name) || []),
   ].filter(Boolean);
 
-  // Right-hand spec table from the reference layout.
+  const creatorNames = [...new Set(media.created_by?.map((person) => person.name) || [])];
+  const peopleNames = type === "tv" && creatorNames.length ? creatorNames : directorNames;
   const specs = [
     ["Release", formatDate(media.release_date || media.first_air_date)],
     [
@@ -427,7 +394,7 @@ const MovieDetails = () => {
            */
           (media.number_of_episodes ?? "Unknown"),
     ],
-    ["Director", directorNames.length ? directorNames.join(", ") : "Not specified"],
+    [type === "tv" && creatorNames.length ? "Creator" : "Director", peopleNames.length ? peopleNames.join(", ") : "Not specified"],
     [
       type === "movie" ? "Production" : "Network",
       (type === "movie"
@@ -445,19 +412,12 @@ const MovieDetails = () => {
     ],
   ];
 
-  const inWatchlist = watchlist.includes(watchKey);
-  const availableRegions = Object.keys(watchProviders).sort((a, b) =>
-    regionName(a).localeCompare(regionName(b))
-  );
-  const regionalProviders = watchProviders[watchRegion];
-  const providerGroups = PROVIDER_GROUPS.map(([key, label]) => [
-    key,
-    label,
-    regionalProviders?.[key] || [],
-  ]).filter(([, , providers]) => providers.length > 0);
+  const inWatchlist = isAuthenticated && watchlist.includes(watchKey);
+  const synopsis = media.overview || "No synopsis is available for this title yet.";
+  const relatedTitles = discoveryItems(recommendations, type).filter((item) => !(item.id === Number(id) && (item.media_type || type) === type));
 
   return (
-    <div>
+    <main className="details-page">
       <Seo
         title={`${title}${year ? ` (${year})` : ""}`}
         description={detailsDescription}
@@ -467,320 +427,65 @@ const MovieDetails = () => {
         type={type === "movie" ? "video.movie" : "video.tv_show"}
         jsonLd={detailsJsonLd}
       />
-      {/* ---------- Hero ---------- */}
-      <section className="relative">
-        {/*
-          Backdrop that crossfades into the trailer. Scrim gradients live
-          inside HeroTrailer so they stay above the video and hero text
-          remains readable over any frame. The scrim is still confined to the
-          hero — the original stretched it over the whole scrolling page.
-        */}
-        <HeroTrailer
-          backdropSrc={backdrop}
-          trailerKey={trailerKey}
-          title={title}
-        />
-
-        <div className="relative px-4 pb-12 pt-10 md:px-10 md:pb-16 md:pt-16">
-          <button
-            onClick={handleBack}
-            className="mb-10 inline-flex items-center gap-2 text-caption text-muted
-                       transition hover:text-ink"
-          >
-            <ArrowLeft size={15} aria-hidden="true" /> Back
-          </button>
-
-          <div className="max-w-2xl pt-16 md:pt-28">
-            <p className="eyebrow">
-              Goofy Tube {type === "tv" ? "Series" : "Original"}
-            </p>
-
-            <h1 className="mt-3 display-title text-[2.5rem] text-ink sm:text-[3.5rem] md:text-[4.25rem]">
-              {title}
-            </h1>
-
-            <div className="meta-dots mt-4 text-caption text-muted">
-              {metaParts.map((part) => (
-                <span key={part}>{part}</span>
-              ))}
-              {/*
-                Read through ratingOf(), which tolerates the field being
-                absent. `media.vote_average.toFixed(1)` used to throw and
-                white-screen the entire page.
-              */}
-              {rating && (
-                <span className="inline-flex items-center gap-1 text-ink">
-                  <Star size={12} className="fill-gold text-gold" aria-hidden="true" />
-                  {rating}
-                </span>
-              )}
+      <section className="details-hero" aria-labelledby="details-title">
+        <HeroTrailer key={heroKey} backdropSrc={backdrop} trailerKey={trailerKey} title={title} />
+        <div className="details-container details-hero-content">
+          <button type="button" onClick={handleBack} className="details-back"><ArrowLeft size={16} aria-hidden="true" />Back to browsing</button>
+          <div className="details-hero-layout">
+            <div className="details-poster">
+              {poster ? <img src={poster.src} srcSet={poster.srcSet} sizes="(max-width: 639px) 100px, (max-width: 1023px) 160px, 210px" width="210" height="315" alt={`${title} poster`} fetchPriority="high" /> : <span aria-hidden="true">{title.charAt(0)}</span>}
             </div>
-
-            {/*
-              The tagline goes here rather than the overview — the overview
-              has its own section below, and printing it in both places read
-              as a duplication bug.
-            */}
-            {media.tagline && (
-              <p className="mt-5 max-w-lg text-body italic text-muted">
-                {media.tagline}
-              </p>
-            )}
-
-            <div className="mt-8 flex flex-wrap items-center gap-3">
-              {trailerKey ? (
-                <button
-                  onClick={() => navigate(`/watch/${type}/${id}`)}
-                  className="inline-flex items-center gap-2 rounded-full bg-accent px-6 py-3
-                             text-caption font-semibold text-white transition duration-200
-                             hover:bg-accent-hover hover:scale-[1.02] active:scale-[0.98]"
-                >
-                  <Play size={16} className="fill-current" aria-hidden="true" />
-                  Watch trailer
+            <div className="details-title-block">
+              <p className="home-kicker">{type === "movie" ? "Movie" : "Series"}</p>
+              <h1 id="details-title">{title}</h1>
+              <div className="details-meta">{metaParts.map((part, index) => <span key={index}>{part}</span>)}</div>
+              {rating && <p className="details-rating"><Star size={18} className="fill-gold text-gold" aria-hidden="true" /><strong>{rating}</strong><span> / 10 · TMDB</span></p>}
+            </div>
+            <div className="details-hero-copy">
+              <p ref={synopsisRef} id="details-synopsis" className="details-synopsis" data-expanded={synopsisExpanded}>{synopsis}</p>
+              {canExpandSynopsis && <button type="button" className="details-read-more" onClick={() => setSynopsisExpanded((value) => !value)} aria-expanded={synopsisExpanded} aria-controls="details-synopsis">{synopsisExpanded ? "Show less" : "Read more"}</button>}
+              <div className="details-actions">
+                {trailerKey ? <Link to={`/watch/${type}/${id}`} className="details-primary-action"><Play size={17} className="fill-current" aria-hidden="true" />Watch trailer</Link> : <span className="details-no-trailer">No trailer available</span>}
+                <button type="button" onClick={toggleWatchlist} aria-pressed={inWatchlist} aria-label={!isAuthenticated ? `Sign in to add ${title} to watch list` : inWatchlist ? `Remove ${title} from watch list` : `Add ${title} to watch list`} className="details-secondary-action">
+                  {inWatchlist ? <Check size={17} aria-hidden="true" /> : <Plus size={17} aria-hidden="true" />}
+                  {!isAuthenticated ? "Sign in to add to watch list" : inWatchlist ? "Remove from watch list" : "Add to watch list"}
                 </button>
-              ) : (
-                <span className="rounded-full border border-hairline px-6 py-3 text-caption text-faint">
-                  No trailer available
-                </span>
-              )}
-
-              <button
-                onClick={toggleWatchlist}
-                aria-pressed={isAuthenticated ? inWatchlist : false}
-                aria-label={!isAuthenticated ? `Sign in to add ${title} to my list` : inWatchlist ? `Remove ${title} from my list` : `Add ${title} to my list`}
-                className="inline-flex items-center gap-2 rounded-full border border-hairline-strong
-                           bg-white/5 px-6 py-3 text-caption font-semibold text-ink
-                           backdrop-blur-sm transition duration-200 hover:bg-white/10"
-              >
-                {inWatchlist ? (
-                  <Check size={16} aria-hidden="true" />
-                ) : (
-                  <Plus size={16} aria-hidden="true" />
-                )}
-                {!isAuthenticated
-                  ? "Sign in to add to watch list"
-                  : inWatchlist
-                    ? "Remove from watch list"
-                    : "Add to watch list"}
-              </button>
+              </div>
+              <a href="#watch-availability" className="details-availability-anchor">Where to watch<ArrowDown size={14} aria-hidden="true" /></a>
             </div>
           </div>
         </div>
       </section>
 
-      {/* ---------- Overview + specs ---------- */}
-      <Reveal as="section" className="mx-auto grid max-w-[1400px] gap-10 px-4 py-14 md:grid-cols-[1fr_minmax(280px,420px)] md:gap-16 md:px-10">
-        <div>
-          <p className="eyebrow">Overview</p>
-          <p className="mt-5 max-w-prose text-body leading-relaxed text-muted">
-            {media.overview || "No overview available."}
-          </p>
+      <div className="details-container details-body">
+        <div className="details-information">
+          <WatchAvailability title={title} providers={watchProviders} region={watchRegion} onRegionChange={setWatchRegion} loading={providersLoading} error={providersError} onRetry={() => setProvidersRetryKey((key) => key + 1)} />
+          <section className="details-panel details-about" aria-labelledby="about-heading">
+            <h2 id="about-heading" className="home-section-heading">{type === "movie" ? "About the film" : "About the series"}</h2>
+            <dl className="mt-5">{specs.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+          </section>
         </div>
 
-        <dl className="self-start">
-          {specs.map(([label, value]) => (
-            <div
-              key={label}
-              className="flex items-baseline justify-between gap-6 border-b border-hairline py-3.5"
-            >
-              <dt className="shrink-0 text-caption text-faint">{label}</dt>
-              <dd className="text-right text-caption text-ink">{value}</dd>
-            </div>
-          ))}
-        </dl>
-      </Reveal>
+        {cast.length > 0 && <DetailsRail title="Cast" label={`${title} cast`}>
+          {cast.map((actor) => {
+            const profile = profileImage(actor.profile_path);
+            return <article key={actor.credit_id ?? actor.id} className="details-cast-item">
+              {profile ? <img src={profile.src} srcSet={profile.srcSet} sizes="(max-width: 639px) 132px, (max-width: 1023px) 160px, 185px" width="185" height="231" alt={actor.name} loading="lazy" decoding="async" /> : <div className="details-cast-placeholder" aria-hidden="true">{(actor.name || "?").charAt(0)}</div>}
+              <h3>{actor.name}</h3><p>{actor.character}</p>
+            </article>;
+          })}
+        </DetailsRail>}
 
-      {/* ---------- Regional streaming availability ---------- */}
-      <Reveal as="section" className="mx-auto max-w-[1400px] px-4 pb-14 md:px-10">
-        <div className="flex flex-wrap items-end justify-between gap-5 border-t border-hairline pt-12">
-          <div>
-            <p className="eyebrow">Availability</p>
-            <h2 className="mt-2 text-h2 text-ink">Where to watch</h2>
-            <p className="mt-2 max-w-xl text-caption text-muted">
-              Streaming availability varies by country and can change over time.
-            </p>
-          </div>
+        {images.length > 0 && <DetailsRail title="Gallery" label={`${title} image gallery`} variant="gallery">
+          {images.map((image, index) => {
+            const still = backdropImage(image.file_path);
+            return still && <img key={image.file_path} src={still.src} srcSet={still.srcSet} sizes="(max-width: 639px) 78vw, (max-width: 1023px) 44vw, 420px" alt={`Scene ${index + 1} from ${title}`} loading="lazy" decoding="async" width="780" height="439" className="details-gallery-image" />;
+          })}
+        </DetailsRail>}
+      </div>
 
-          {availableRegions.length > 0 && (
-            <label className="flex items-center gap-2 text-caption text-faint">
-              Region
-              <select
-                value={watchRegion}
-                onChange={(event) => setWatchRegion(event.target.value)}
-                className="rounded-lg border border-hairline bg-surface px-3 py-2 text-caption text-ink transition hover:border-hairline-strong focus:outline-none focus:ring-2 focus:ring-accent/50"
-              >
-                {availableRegions.map((region) => (
-                  <option value={region} key={region}>
-                    {regionName(region)}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-        </div>
-
-        {providersLoading ? (
-          <div className="mt-7 grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5" aria-label="Loading watch providers" role="status">
-            <span className="sr-only">Loading watch providers…</span>
-            {Array.from({ length: 5 }).map((_, index) => (
-              <div key={index} aria-hidden="true" className="skeleton h-[74px] rounded-sheet" />
-            ))}
-          </div>
-        ) : providersError ? (
-          <div className="mt-7 rounded-sheet border border-hairline bg-surface px-5 py-6">
-            <p className="text-caption text-muted">Watch availability could not be loaded.</p>
-            <button
-              type="button"
-              onClick={() => setProvidersRetryKey((key) => key + 1)}
-              className="mt-3 rounded-full border border-hairline-strong px-4 py-2 text-caption font-semibold text-ink transition hover:bg-surface-2"
-            >
-              Try again
-            </button>
-          </div>
-        ) : providerGroups.length > 0 ? (
-          <div className="mt-8 space-y-8">
-            {providerGroups.map(([key, label, providers]) => (
-              <div key={key}>
-                <h3 className="text-caption font-semibold text-ink">{label}</h3>
-                <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-                  {providers.map((provider) => (
-                    <a
-                      key={provider.provider_id}
-                      href={regionalProviders.link}
-                      target="_blank"
-                      rel="noreferrer noopener"
-                      aria-label={`See where to watch ${title} with ${provider.provider_name} in ${regionName(watchRegion)}`}
-                      className="group flex min-w-0 items-center gap-3 rounded-sheet border border-hairline bg-surface p-3 transition duration-200 hover:-translate-y-0.5 hover:border-hairline-strong hover:bg-surface-2"
-                    >
-                      {provider.logo_path ? (
-                        <img
-                          src={`https://image.tmdb.org/t/p/w92${provider.logo_path}`}
-                          alt=""
-                          loading="lazy"
-                          decoding="async"
-                          className="h-12 w-12 shrink-0 rounded-lg object-cover"
-                        />
-                      ) : (
-                        <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-surface-3 text-lg font-semibold text-faint">
-                          {provider.provider_name.charAt(0)}
-                        </span>
-                      )}
-                      <span className="min-w-0 flex-1">
-                        <span className="line-clamp-2 block text-caption font-semibold leading-tight text-ink">
-                          {provider.provider_name}
-                        </span>
-                        <span className="mt-1 block text-[10px] text-faint">View options</span>
-                      </span>
-                      <ExternalLink size={14} className="shrink-0 text-faint transition group-hover:text-ink" aria-hidden="true" />
-                    </a>
-                  ))}
-                </div>
-              </div>
-            ))}
-
-            <p className="text-[11px] text-faint">
-              Availability data provided by{" "}
-              <a href="https://www.justwatch.com/" target="_blank" rel="noreferrer noopener" className="underline decoration-hairline-strong underline-offset-4 transition hover:text-muted">
-                JustWatch
-              </a>
-              . Provider links open TMDB&rsquo;s regional watch page.
-            </p>
-          </div>
-        ) : (
-          <div className="mt-7 rounded-sheet border border-hairline bg-surface px-5 py-6">
-            <p className="text-caption text-muted">
-              No streaming, rental, or purchase information is currently available for {regionName(watchRegion)}.
-            </p>
-          </div>
-        )}
-      </Reveal>
-
-      {/* ---------- Cast ---------- */}
-      {cast.length > 0 && (
-        <section className="mx-auto max-w-[1400px] px-4 pb-14 md:px-10">
-          <Reveal>
-            <h2 className="text-h2 text-ink">Cast</h2>
-          </Reveal>
-          {/* 8 columns at the capped width keeps each card ~150px — in line
-              with the poster cards in the rails. It was 6 columns across the
-              full viewport, which ballooned to ~300px on a wide monitor. */}
-          <div className="mt-6 grid grid-cols-3 gap-x-4 gap-y-7 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8">
-            {cast.map((actor, i) => {
-              const profile = profileImage(actor.profile_path);
-              return (
-                <Reveal
-                  key={actor.credit_id ?? actor.id}
-                  delay={Math.min(i, 8) * 40}
-                >
-                  {profile ? (
-                    <img
-                      src={profile.src}
-                      srcSet={profile.srcSet}
-                      sizes="(max-width: 640px) 30vw, 160px"
-                      alt={actor.name}
-                      loading="lazy"
-                      className="aspect-[2/3] w-full rounded-card object-cover ring-1 ring-hairline"
-                    />
-                  ) : (
-                    <div className="flex aspect-[2/3] w-full items-center justify-center rounded-card bg-surface-2 text-xl text-faint">
-                      {(actor.name || "?").charAt(0)}
-                    </div>
-                  )}
-                  <p className="mt-2.5 line-clamp-1 text-caption font-semibold text-ink">
-                    {actor.name}
-                  </p>
-                  <p className="line-clamp-1 text-[11px] text-faint">
-                    {actor.character}
-                  </p>
-                </Reveal>
-              );
-            })}
-          </div>
-        </section>
-      )}
-
-      {/* ---------- Gallery ---------- */}
-      {images.length > 0 && (
-        <section className="mx-auto max-w-[1400px] px-4 pb-14 md:px-10">
-          <Reveal className="flex items-center justify-between gap-4">
-            <h2 className="text-h2 text-ink">Gallery</h2>
-            <div className="flex gap-2" aria-label="Gallery navigation">
-              <button type="button" onClick={() => scrollGallery(-1)} disabled={galleryEdges.start} aria-label="Previous gallery images" className="flex h-10 w-10 items-center justify-center rounded-full border border-hairline bg-surface text-ink transition hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-30"><ChevronLeft size={20} aria-hidden="true" /></button>
-              <button type="button" onClick={() => scrollGallery(1)} disabled={galleryEdges.end} aria-label="Next gallery images" className="flex h-10 w-10 items-center justify-center rounded-full border border-hairline bg-surface text-ink transition hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-30"><ChevronRight size={20} aria-hidden="true" /></button>
-            </div>
-          </Reveal>
-          <div ref={galleryRef} tabIndex="0" aria-label={`${title} image gallery`} className="scrollbar-none mt-6 flex snap-x snap-mandatory gap-4 overflow-x-auto scroll-smooth focus-visible:outline-none">
-            {images.map((img, i) => (
-              <img
-                key={img.file_path ?? i}
-                src={`https://image.tmdb.org/t/p/w780${img.file_path}`}
-                alt={`Still from ${title}`}
-                loading="lazy"
-                decoding="async"
-                className="aspect-video w-[70vw] shrink-0 snap-start rounded-card object-cover ring-1 ring-hairline sm:w-[300px]"
-              />
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* ---------- More like this ---------- */}
-      {/*
-        Reuses MediaRail rather than a bespoke grid. As a 6-column grid across
-        the full viewport these cards grew to ~300px wide on a large monitor;
-        the rail pins them at the same ~180px used everywhere else, so card
-        size is defined in exactly one place.
-      */}
-      {recommendations.length > 0 && (
-        <div className="pb-10">
-          <MediaRail
-            title="More like this"
-            items={recommendations}
-            fallbackType={type}
-          />
-        </div>
-      )}
-    </div>
+      {relatedTitles.length > 0 && <div className="details-recommendations"><MediaRail title="More like this" subtitle={`Keep exploring after ${title}.`} items={relatedTitles} fallbackType={type} /></div>}
+    </main>
   );
 };
 

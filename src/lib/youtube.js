@@ -15,13 +15,12 @@ const ORIGIN =
  * `enablejsapi=1` is what makes `command()` below work. `playsinline=1` stops
  * iOS from hijacking into its native fullscreen player.
  */
-export function previewEmbedUrl(key, { loop = true, controls = false } = {}) {
+export function previewEmbedUrl(key, { loop = true, controls = false, autoplay = true } = {}) {
   if (!key) return null;
   const params = new URLSearchParams({
-    autoplay: "1",
+    autoplay: autoplay ? "1" : "0",
     mute: "1",
     controls: controls ? "1" : "0",
-    modestbranding: "1",
     playsinline: "1",
     rel: "0",
     iv_load_policy: "3",

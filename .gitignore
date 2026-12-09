@@ -7,16 +7,35 @@ yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
-node_modules
-dist
-dist-ssr
+# Dependencies, builds, and tool caches
+node_modules/
+dist/
+dist-ssr/
+.vite/
+.cache/
+.netlify/
+.vercel/
+
+# Local environment configuration (keep the documented template)
+.env
+.env.*
+!.env.example
 *.local
+
+# Generated test output and temporary captures
+coverage/
+.nyc_output/
+playwright-report/
+test-results/
+/tmp/
 
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
 .idea
 .DS_Store
+._*
+Thumbs.db
 *.suo
 *.ntvs*
 *.njsproj

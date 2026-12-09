@@ -9,6 +9,7 @@ import NotFound from "./component/NotFound";
 import ScrollToTop from "./component/ScrollToTop";
 import ErrorBoundary from "./component/ErrorBoundary";
 import PageFrame from "./component/PageFrame";
+import WatchlistToast from "./component/WatchlistToast";
 
 /*
   Route-level code splitting. The app previously shipped as a single ~1MB
@@ -61,6 +62,7 @@ const App = ({ onReady }) => {
           <Route path="/details/:type/:id" element={<MovieDetails />} />
           <Route path="/watch/:type/:id" element={<VideoPlayer />} />
           <Route path="/search/:query" element={<SearchPage />} />
+          <Route path="/search" element={<SearchPage />} />
           <Route path="/profile" element={<Profile />} />
           <Route path="/signin" element={<SignIn />} />
           <Route path="/signup" element={<SignUp />} />
@@ -73,13 +75,14 @@ const App = ({ onReady }) => {
   return (
     <Provider store={store}>
       <ScrollToTop />
+      <WatchlistToast />
       {bare ? (
         routes
       ) : (
         <PageFrame>
           <Navbar />
           {routes}
-          <Footer />
+          <Footer compact={location.pathname === "/" || location.pathname.startsWith("/details/")} />
         </PageFrame>
       )}
     </Provider>
